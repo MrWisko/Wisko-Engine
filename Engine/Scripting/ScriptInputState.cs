@@ -33,6 +33,21 @@ public sealed class ScriptInputState
     /// <summary>Vertical scroll during this frame (wheel notches / trackpad units; positive = away from the user).</summary>
     public float ScrollDelta { get; set; }
 
+    /// <summary>
+    /// The text typed this frame, as characters from the system's keyboard layout (AZERTY, accents, dead keys, an
+    /// input method): what a text field would receive. Key names, by contrast, are physical key positions.
+    /// </summary>
+    public string TextInput { get; set; } = string.Empty;
+
+    /// <summary>The controllers (four slots, the first connected is slot 1 in Lua), in the standard gamepad layout.</summary>
+    public IReadOnlyList<ScriptGamepadState> Gamepads { get; } = [new(), new(), new(), new()];
+
+    /// <summary>
+    /// The label the current keyboard layout prints on a physical key (key name → "Z" for "W" on AZERTY), or null when
+    /// the platform does not say (a window-less host, a non-printing key). Set by the window's input.
+    /// </summary>
+    public Func<string, string?>? KeyLabel { get; set; }
+
     public static bool TryGetKeyIndex(string name, out int index) => KeyIndices.TryGetValue(name, out index);
 
     public static bool TryGetMouseButtonIndex(string name, out int index) => MouseButtonIndices.TryGetValue(name, out index);
@@ -61,10 +76,38 @@ public sealed class ScriptInputState
         _keys.Clear();
         _mouseButtons.Clear();
         MouseDeltaX = MouseDeltaY = ScrollDelta = 0f;
+        TextInput = string.Empty;
+        foreach (var gamepad in Gamepads)
+        {
+            gamepad.Clear();
+        }
     }
 
-    /// <summary>Every key up, no key edges (the mouse untouched): a game TextBox has the keyboard.</summary>
-    public void ClearKeys() => _keys.Clear();
+    /// <summary>Every key up, no key edges, no typed text (the mouse and controllers untouched): a game TextBox has the keyboard.</summary>
+    public void ClearKeys()
+    {
+        _keys.Clear();
+        TextInput = string.Empty;
+    }
+
+    /// <summary>
+    /// No mouse button held, pressed or released and no wheel this frame (the cursor's position and movement kept): the
+    /// pointer is on the game GUI, which blocks the game under it.
+    /// </summary>
+    public void ClearMouseButtons()
+    {
+        _mouseButtons.Clear();
+        ScrollDelta = 0f;
+    }
+
+    /// <summary>One key up with no edges this frame (the game GUI's navigation used it).</summary>
+    public void ClearKey(string name)
+    {
+        if (TryGetKeyIndex(name, out var index))
+        {
+            _keys.Set(index, false, false, false);
+        }
+    }
 
     /// <summary>The same held keys/buttons and cursor position without this frame's edges and movement.</summary>
     public void ClearEdges()
@@ -72,6 +115,11 @@ public sealed class ScriptInputState
         _keys.ClearEdges();
         _mouseButtons.ClearEdges();
         MouseDeltaX = MouseDeltaY = ScrollDelta = 0f;
+        TextInput = string.Empty;
+        foreach (var gamepad in Gamepads)
+        {
+            gamepad.ClearEdges();
+        }
     }
 
     public void CopyFrom(ScriptInputState other)
@@ -83,6 +131,12 @@ public sealed class ScriptInputState
         MouseDeltaX = other.MouseDeltaX;
         MouseDeltaY = other.MouseDeltaY;
         ScrollDelta = other.ScrollDelta;
+        TextInput = other.TextInput;
+        KeyLabel = other.KeyLabel;
+        for (var i = 0; i < Gamepads.Count; i++)
+        {
+            Gamepads[i].CopyFrom(other.Gamepads[i]);
+        }
     }
 
     // Names whose state is set, in name order (what the Lua runtime publishes each frame).

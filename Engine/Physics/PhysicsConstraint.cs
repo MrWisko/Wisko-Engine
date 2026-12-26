@@ -165,7 +165,7 @@ public sealed class PhysicsConstraint
         set => Change(ref _motorMaxTorque, value);
     }
 
-    /// <summary>Hinge only: keeps <see cref="Angle"/> within <see cref="LowerAngle"/>..<see cref="UpperAngle"/>.</summary>
+    /// <summary>Hinge only: keeps the hinge's angle within <see cref="LowerAngle"/>..<see cref="UpperAngle"/>.</summary>
     public bool LimitsEnabled
     {
         get => _limitsEnabled;

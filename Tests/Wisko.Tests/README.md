@@ -27,6 +27,17 @@ the same refusal.
 Parts to drag with any tool, typed rotations, a chat host with the default chat window), with the same refusal.
 `--make-template-previews [folder]` renders the New World screen's template pictures with Wisko (a window opens) into
 `Engine/Assets/TemplatePreviews` (or the folder given), with `previews.json`.
+`--compare-images <reference.png> <candidate.png> [--out <folder>] [--threshold n]` runs no tests: it compares two
+images for rendering parity. It reports PSNR, SSIM on luminance, and mean, maximum and over-threshold differences
+(default threshold 4/255), each for the whole image and separately outside and inside an edge mask on the reference's
+silhouettes. With `--out` it also writes `comparison.jsonl` (invariant culture), `summary.md` and a heat map.
+`--compare-folders <reference folder> <candidate folder> --out <folder>` does the same for every PNG in the reference
+folder, matched by name (for example the benchmark's images of two builds). `--mask x,y,w,h` (pixels, top-left
+origin; repeatable) leaves a rectangle out, for example the editor's Output bar, whose "Play started" line shows the
+clock time. Masked pixels are counted and reported, never hidden. The numbers are data: thresholds are applied by
+whoever reads them. Exit code 3 when a file is missing or the sizes differ.
+`--record-universal-glsl <file>` rewrites `Golden/universal-glsl.sha256`, the recorded GLSL the Universal renderer sends
+to the OpenGL driver. Use it only for an intended change, and give the reason in the commit.
 
 The animation checks use real, freely licensed models from `examples/animation-demo/Models` (see `CREDITS.md` there),
 so the suite needs no network access.
@@ -93,6 +104,9 @@ so the suite needs no network access.
 | Syntax validator | valid code, error line (zero-based) |
 | Windows frame pacing | `CompositorFramePacer` under a simulated compositor: normal pacing, early returns, DwmFlush failing or not waiting (bounded frame rate, no stall, no retry loop), recovery, bounded logging; on Windows also the real DwmFlush, measured in a fresh process on the pacing thread (at most 500 fps and 50% of a core), with two regression probes: a busy-waiting pacer must fail, a busy background thread must not |
 | macOS fix pass | editor shortcuts for both conventions (Windows' Ctrl shortcuts unchanged; macOS Command by the letter on the key, AZERTY included; Command or Ctrl stopping the fly keys; Save through Save Project's path, not while a name is typed); World panel names from the OS's text input (accents, other scripts, Backspace, limit, Enter, Escape); starting without a display (bounded wait, clean refusal); the renderer's capabilities in the Environment & Graphics and Materials tabs (muted Universal-only rows, still editable, settings kept and saved, one notice per project, the New World note); bgfx's per-frame vertex budget for particles and debug lines, MSAA swap chain flags, OpenGL frame pacing on macOS; TGA and BMP textures |
+| Shader toolchain | the Metal shader list (`tools/shaders/metal-shaders.txt`) against the compiled binaries, the ones embedded in the engine (byte for byte) and the lock (no source edited without recompiling); the GLSL of all 24 Universal programs, as composed for the OpenGL driver, against `Golden/universal-glsl.sha256`. Text is hashed with LF line endings, so a Windows checkout gives the same result |
+| Image comparison | the parity metrics on synthetic images: identical, one pixel, under and over the threshold, the edge mask on a silhouette, a uniform tint; PNG round trip; `--compare-images` output; a missing file |
+| Mesh spawning | where Add Meshes and Import Model put a new object: resting on the baseplate (within its real 512 x 512 extent) or a Part at the view's centre, on slopes, against a wall and down onto the ground or a ledge, a second object on the first, beside a taller Part (slid towards the camera) or on top of it when there is no room, through a light's invisible marker, with the camera inside a large Part; floating exactly as before at the sky, past the baseplate's edge, beyond the far plane or without a baseplate; Add Light unchanged; GLB, skinned GLB, FBX, glTF and OBJ models (an origin that is not the bounds centre), an empty model, `Scene.json` round trip |
 
 Section titles that begin with an area name and a version label ("V4:", "Graphics V1:", "First release:") name the
 stage of development the checks were written in; `--only` matches them as they are.

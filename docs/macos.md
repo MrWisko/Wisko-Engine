@@ -1,9 +1,9 @@
 # Wisko on macOS
 
-> **Status: preview in 0.1.0.** The macOS app builds and passes its automated tests in CI, and starts and draws on
-> real Apple silicon hardware (automated checks, November 2026). The hands-on [real-Mac
-> checklist](macos-real-mac-checklist.md) is still to be completed; until then macOS is a preview and its support is
-> not final.
+> **macOS development is temporarily suspended** while Windows is prioritized. There is no macOS download for Wisko
+> 1.0.0. The macOS code (the bgfx/Metal renderer, its shaders, the app bundle build and the macOS tests) stays in this
+> repository unchanged, and development will resume in a later release. What follows describes that work as it
+> stands.
 
 ## How Wisko runs on macOS
 
@@ -14,7 +14,7 @@
 
 ## Known differences from Windows
 
-Wisko 0.1.0 on macOS is **Metal + Classic**. Checked with headless tests and automated GPU probes (the real editor
+Wisko on macOS is **Metal + Classic**. Checked with headless tests and automated GPU probes (the real editor
 driven by scripted input, as the GUI tests do on Windows) on an Apple M5 Pro, macOS 26.5; the hand checklist is still to
 be done.
 
@@ -47,8 +47,9 @@ bundled .NET runtime's in `licenses/dotnet`).
 
 ## Testing on macOS
 
-[.github/workflows/macos.yml](../.github/workflows/macos.yml) runs on a GitHub-hosted Apple Silicon runner on every push
-to `main`, on pull requests (documentation-only changes skipped) and when started by hand. It does the following:
+[.github/workflows/macos.yml](../.github/workflows/macos.yml) runs on a GitHub-hosted Apple Silicon runner. While macOS
+development is suspended it runs only when started by hand (Actions > macOS > Run workflow); its automatic triggers (every
+push to `main` and pull requests) are kept in the file, commented out, for when development resumes. It does the following:
 
 - builds Wisko and runs the headless tests (Debug and Release), plus the save-safety and project save journal crash and
   recovery tests on their own;

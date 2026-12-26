@@ -19,7 +19,8 @@ internal static class ScriptObjectAccess
     private static readonly HashSet<string> PartProperties = new(StringComparer.Ordinal)
     {
         "Anchored", "GravityEnabled", "CanCollide", "IsTrigger", "Friction", "Mass", "Color", "Visible", "IsSleeping", "RotationLocked",
-        "GravityScale", "LinearDamping", "AngularDamping", "CollisionGroup"
+        "GravityScale", "LinearDamping", "AngularDamping", "CollisionGroup",
+        "Collider", "CanTouch", "CanQuery", "ContinuousCollision"
     };
 
     // A Part's local axes: Forward is local -Z (as cameras look), Right local +X, Up local +Y.
@@ -58,7 +59,8 @@ internal static class ScriptObjectAccess
             "Mass" or "LinearDamping" or "AngularDamping" => 0d,
             "GravityScale" => 1d,
             "CollisionGroup" => "Default",
-            "IsTrigger" or "IsSleeping" or "RotationLocked" => false,
+            "Collider" => "Default",
+            "IsTrigger" or "IsSleeping" or "RotationLocked" or "ContinuousCollision" => false,
             "Color" => "#FFFFFF",
             _ => true
         };

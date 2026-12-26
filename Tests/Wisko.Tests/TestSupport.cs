@@ -20,6 +20,23 @@ internal static class TestSupport
         "local chkReported = {}\n" +
         "local function chk(name, cond) if chkReported[name] then return end chkReported[name] = true print(\"CHECK \" .. name .. \" \" .. tostring(cond and true or false)) end\n";
 
+    /// <summary>
+    /// Scene.json text with <paramref name="entries"/> (JSON objects, comma-separated) put first in its parts: the file is
+    /// a plain array, or an object with "Parts" when part of the environment was deleted.
+    /// </summary>
+    public static string InsertSceneEntries(string sceneJson, string entries)
+    {
+        var trimmed = sceneJson.TrimStart();
+        var at = trimmed.StartsWith('[') ? sceneJson.IndexOf('[') : sceneJson.IndexOf("\"Parts\": [", StringComparison.Ordinal) is var parts and >= 0 ? sceneJson.IndexOf('[', parts) : -1;
+        if (at < 0)
+        {
+            throw new InvalidOperationException("no parts array in this scene text");
+        }
+
+        var empty = sceneJson.AsSpan(at + 1).TrimStart().StartsWith("]");
+        return sceneJson[..(at + 1)] + " " + entries + (empty ? "" : ",") + sceneJson[(at + 1)..];
+    }
+
     public static string WriteScript(string projectRoot, string relative, string source)
     {
         var path = Path.Combine(projectRoot, "Assets", "Scripts", relative.Replace('/', Path.DirectorySeparatorChar));
@@ -141,6 +158,7 @@ internal static class TestSupport
         public float Yaw { get; private set; }
         public float FieldOfView { get; set; } = 70f;
         public bool MouseLocked { get; set; }
+        public bool? CursorVisible { get; set; }
 
         // Looks along -Z until a script turns it; then along its yaw (0: +X, 90: +Z) and pitch (up positive).
         public Vector3 Forward => _rotated

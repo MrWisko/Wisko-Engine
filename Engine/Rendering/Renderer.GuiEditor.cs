@@ -10,7 +10,7 @@ namespace Wisko.Engine.Rendering;
 /// The UI ToolBench section's 2D workspace (Edit mode, 3D View tab): the authored GUI drawn with the same layout and
 /// renderer as Play, the canvas bounds, and the selected element's outline and resize handles (editor-only, never in
 /// Play). One GUI element can be selected, kept apart from the Part selection. Clicking picks the topmost visible element
-/// (Frame, Text or Button); dragging it changes only its Position Offset, a handle only its Size Offset (and Position
+/// (any type); dragging it changes only its Position Offset, a handle only its Size Offset (and Position
 /// Offset, so the opposite edge stays put). Frame / Text / Button add one element and select it; Delete removes the
 /// selection with its subtree; Ctrl+D duplicates it. Every edit is one undo step holding the whole GUI before and after.
 /// The preview is the game view itself, or a fixed size laid out at that size and drawn smaller to fit.
@@ -21,7 +21,7 @@ public sealed partial class Renderer
     private const float HandleSize = 8f;
     private const float HandleReach = 6f;
     private const float MinGuiSize = 1f;
-    private static readonly float[] PreviewZooms = [1f, 0.75f, 0.5f, 0.375f, 0.25f];
+    private static readonly float[] PreviewZooms = [1f, 0.75f, 0.5f, 0.375f, 0.25f, 0.2f, 0.125f];
     private static readonly Vector3 GuiAccent = new(0.55f, 0.75f, 1.0f);
 
     private readonly GuiSelection _guiSelection = new();
@@ -55,12 +55,11 @@ public sealed partial class Renderer
         get
         {
             var view = GameViewRect;
-            if (_guiPreview == GuiPreviewSize.Viewport)
+            if (GuiPreviewSizes.PixelsOf(_guiPreview) is not var (width, height))
             {
                 return (view, view, 1f);
             }
 
-            var (width, height) = _guiPreview == GuiPreviewSize.Hd720 ? (1280f, 720f) : (1920f, 1080f);
             var room = (Width: MathF.Max(1f, view.Width - 32f), Height: MathF.Max(1f, view.Height - 32f));
             var zoom = PreviewZooms[^1];
             foreach (var candidate in PreviewZooms)
@@ -110,8 +109,8 @@ public sealed partial class Renderer
 
     // ---- Adding, deleting, duplicating ----
 
-    // Frame / Text / Button: one new element, centred in its parent, selected; the selected Frame is its parent (a selected
-    // Text or Button: that one's parent), else the Canvas.
+    // Any added element: centred in its parent, selected; the selected Frame or ScrollFrame is its parent (any other
+    // selected element: that one's parent), else the Canvas.
     private void AddGuiElement(GuiElement element)
     {
         if (_playMode.IsPlaying)
@@ -124,7 +123,7 @@ public sealed partial class Renderer
         CommitGuiDrag();
         var document = Gui;
         var selected = SelectedGuiElement;
-        var parent = selected is GuiFrame frame ? frame : selected?.Parent ?? document.Canvas;
+        var parent = selected is GuiFrame or GuiScrollFrame ? selected : selected?.Parent ?? document.Canvas;
         element.Name = UniqueGuiName(document, element.Name);
         element.Position = new GuiDim2(0.5f, 0f, 0.5f, 0f);
         element.AnchorPoint = new GuiPoint(0.5f, 0.5f);
@@ -190,6 +189,62 @@ public sealed partial class Renderer
         copy.Position = new GuiDim2(position.X.Scale, position.X.Offset + 10f, position.Y.Scale, position.Y.Offset + 10f);
         _guiSelection.SelectedId = copy.Id;
         RecordGuiChange("Duplicate", name, before, selectedBefore);
+    }
+
+    // ---- Copy and paste (Ctrl+C / Ctrl+V; Command on macOS) ----
+
+    // The editor's GUI clipboard: a detached copy of what was copied (editor state only, never saved; one per session).
+    private GuiElement? _guiClipboard;
+
+    private void CopyGuiSelection()
+    {
+        if (SelectedGuiElement is not { } element)
+        {
+            return;
+        }
+
+        _guiClipboard = GuiDocument.CopyDetached(element);
+        _toast.Show($"Copied {element.Name}.");
+        Console.WriteLine($"[UI] Copy {element.Name}");
+    }
+
+    // A fresh copy of the clipboard: inside the selected Frame or ScrollFrame, else beside the selection (else on the
+    // Canvas); renamed when the name is taken and moved 10 px right and down. One undo step.
+    private void PasteGuiClipboard()
+    {
+        if (_guiClipboard is not { } clipboard)
+        {
+            return;
+        }
+
+        if (_playMode.IsPlaying)
+        {
+            _toast.Show(GuiPlayMessage);
+            return;
+        }
+
+        CommitGuiDrag();
+        var document = Gui;
+        var selected = SelectedGuiElement;
+        GuiNode parent = selected is GuiFrame or GuiScrollFrame ? selected : selected?.Parent ?? document.Canvas;
+        var copy = GuiDocument.CopyDetached(clipboard);
+        copy.Name = UniqueGuiName(document, copy.Name);
+        var position = copy.Position;
+        copy.Position = new GuiDim2(position.X.Scale, position.X.Offset + 10f, position.Y.Scale, position.Y.Offset + 10f);
+        var before = document.Clone();
+        var selectedBefore = _guiSelection.SelectedId;
+        try
+        {
+            document.Add(copy, parent);
+        }
+        catch (InvalidOperationException)
+        {
+            _toast.Show($"Can't paste it there: GUI elements can be at most {GuiDocument.MaxDepth} levels deep.");
+            return;
+        }
+
+        _guiSelection.SelectedId = copy.Id;
+        RecordGuiChange("Paste", copy.Name, before, selectedBefore);
     }
 
     private void RecordGuiChange(string label, string name, GuiDocument before, int? selectedBefore)
@@ -428,13 +483,16 @@ public sealed partial class Renderer
             _guiEditScreen.Clear();
             foreach (var entry in entries)
             {
-                _guiEditScreen.Add(entry with { Rect = ToScreen(entry.Rect, frame) });
+                _guiEditScreen.Add(entry with { Rect = ToScreen(entry.Rect, frame), Clip = ToScreen(entry.Clip, frame) });
             }
 
             drawn = _guiEditScreen;
         }
 
-        _guiRenderer.Draw(_guiUi, drawn, frame.Screen, dpiScale, _width, _height, null, frame.Zoom);
+        if (!DrawGuiPreview(drawn, frame.Screen, dpiScale, frame.Zoom, _guiEditLayout))
+        {
+            _guiRenderer.Draw(_guiUi, drawn, frame.Screen, dpiScale, _width, _height, null, frame.Zoom);
+        }
 
         var ui = _guiUi;
         var canvas = frame.Screen;

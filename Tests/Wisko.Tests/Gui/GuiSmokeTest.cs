@@ -75,6 +75,10 @@ internal static class GuiSmokeTest
     public static void Run(TestReport report, string work, string? screenshotDir, string? only = null)
     {
         using var awake = OperatingSystem.IsWindows() ? DisplayConditions.KeepAwake() : null;
+
+        // Every flow written before Wisko 1.0.0 drives the editor while playing (Stop on the toolbar, panels, the game
+        // GUI inside the editor's view): Debug Play. The Immersive Play flow (Wisko 1.0.0, M5) clears this itself.
+        Wisko.Engine.Rendering.Renderer.PresentationForTests = Wisko.Engine.Rendering.PlayPresentation.Debug;
         if (OperatingSystem.IsWindows())
         {
             report.Section("GUI display conditions (frame timings need a local display that is on)", () =>
@@ -85,6 +89,18 @@ internal static class GuiSmokeTest
                     TestReport.Info(display.ToString());
                     report.Check("GUI display conditions: the display is on and composing (20-500 Hz), the session unlocked and local",
                         display.Suitable, display.Suitable ? display.ToString() : display.Problem);
+                }
+            });
+        }
+
+        const string exportTitle = "Game Export: the exported reference game runs on its own (Lua, saves, ZIP, damage, cleanup)";
+        if (OperatingSystem.IsWindows() && (only is null || exportTitle.Contains(only, StringComparison.OrdinalIgnoreCase)))
+        {
+            report.Section(exportTitle, () =>
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    ExportedGameChecks.Run(report, Path.Combine(work, "exported-game"));
                 }
             });
         }

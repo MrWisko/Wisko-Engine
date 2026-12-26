@@ -130,6 +130,30 @@ public sealed class ProjectStore
         return order != 0 ? order : string.CompareOrdinal(a.Id, b.Id);
     }
 
+    /// <summary>
+    /// Whether a name read from a project.json can only ever be one folder name: no separators, drive colon, wildcard,
+    /// control character or device name, not "." or "..", no space or dot at its ends. (New names are held to more:
+    /// <see cref="TryValidateNewName"/>.)
+    /// </summary>
+    internal static bool IsSafeStoredName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name is "." or ".." || name[^1] is '.' or ' ' || name[0] == ' '
+            || ReservedNames.Contains(name) || name.IndexOfAny(UnsafeNameChars) >= 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return false;
+        }
+
+        foreach (var ch in name)
+        {
+            if (char.IsControl(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>A usable project Id: 8 to 64 ASCII letters, digits or '-' (it also names History's thumbnail files).</summary>
     public static bool IsValidId(string? id) =>
         id is { Length: >= 8 and <= MaxIdLength } && id.All(ch => ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-');
@@ -416,7 +440,9 @@ public sealed class ProjectStore
             var staging = Path.Combine(RootPath, DeletingFolderName);
             Directory.CreateDirectory(staging);
             staged = Path.Combine(staging, $"{project.Id}-{DateTime.UtcNow.Ticks}");
-            Directory.Move(folder, staged);
+            // One rename; retried briefly when another program (a virus scanner, the search indexer) still holds a file
+            // that was just written, as every workspace rename is.
+            Workspaces.FolderCopy.Move(folder, staged);
         }
         catch (Exception ex)
         {
@@ -483,7 +509,118 @@ public sealed class ProjectStore
         }
     }
 
-    private static string NewId() => Guid.NewGuid().ToString("N");
+    /// <summary>A new random project Id.</summary>
+    public static string NewId() => Guid.NewGuid().ToString("N");
+
+    /// <summary>
+    /// Writes <paramref name="project"/>'s project.json into its <see cref="ProjectInfo.FolderPath"/> (atomically): for a
+    /// copy being assembled (import, duplicate, template, restore) before it is moved into the projects folder.
+    /// </summary>
+    public static bool TryWriteProjectFile(ProjectInfo project, out string? error) => TryWriteMetadata(project, out error);
+
+    /// <summary>
+    /// Renames a project in this projects folder: its folder and the name in its project.json. The new name is checked
+    /// like a new project's (a name differing only in case is allowed). The folder is renamed first, in one step; if
+    /// project.json can't be written afterwards the folder gets its old name back, so name and folder never disagree.
+    /// </summary>
+    public bool TryRenameProject(ProjectInfo project, string rawName, out ProjectInfo renamed, out string? error)
+    {
+        renamed = project;
+        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(project.FolderPath));
+        if (!string.Equals(Path.GetDirectoryName(folder), RootPath, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Only a project in this Projects folder can be renamed here";
+            return false;
+        }
+
+        var name = rawName.Trim();
+        var caseOnly = string.Equals(name, project.Name, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(folder), project.Name, StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(name, project.Name, StringComparison.Ordinal) && string.Equals(Path.GetFileName(folder), name, StringComparison.Ordinal))
+        {
+            error = null;
+            return true;
+        }
+
+        if (!caseOnly && !TryValidateNewName(name, out name, out error))
+        {
+            return false;
+        }
+
+        if (caseOnly && !TryValidateNewNameIgnoringExisting(name, out error))
+        {
+            return false;
+        }
+
+        if (!TryReadMetadata(folder, out var onDisk) || !string.Equals(onDisk.Id, project.Id, StringComparison.Ordinal))
+        {
+            error = "The project's folder no longer matches this project";
+            return false;
+        }
+
+        var target = Path.Combine(RootPath, name);
+        try
+        {
+            if (caseOnly)
+            {
+                // One rename can't change only the case on every file system: go through a temporary name.
+                var temporary = Path.Combine(RootPath, $".wisko-rename-{project.Id}");
+                Workspaces.FolderCopy.Move(folder, temporary);
+                Workspaces.FolderCopy.Move(temporary, target);
+            }
+            else
+            {
+                Workspaces.FolderCopy.Move(folder, target);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = $"Couldn't rename the folder: {AtomicFile.Describe(ex)} (is a file in it open in another program?)";
+            return false;
+        }
+
+        var updated = new ProjectInfo
+        {
+            Id = onDisk.Id,
+            Name = name,
+            FolderPath = target,
+            CreatedUtc = onDisk.CreatedUtc,
+            LastOpenedUtc = onDisk.LastOpenedUtc,
+            FormatVersion = onDisk.FormatVersion,
+            WorldTemplate = onDisk.WorldTemplate
+        };
+        if (!TryWriteMetadata(updated, out error))
+        {
+            try
+            {
+                Workspaces.FolderCopy.Move(target, folder);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Console.WriteLine($"[ProjectStore] Rename of \"{project.Name}\": the folder is now {target} but its name could not be saved ({error}); moving it back failed: {ex.Message}");
+            }
+
+            error = $"Couldn't save the new name: {error}";
+            return false;
+        }
+
+        Console.WriteLine($"[ProjectStore] Renamed \"{project.Name}\" to \"{name}\" ({project.Id})");
+        renamed = updated;
+        return true;
+    }
+
+    // The same checks as TryValidateNewName without "already exists" (a rename that only changes case).
+    private bool TryValidateNewNameIgnoringExisting(string name, out string? error)
+    {
+        var probe = new ProjectStore(Path.Combine(RootPath, ".wisko-name-check-" + Guid.NewGuid().ToString("N")));
+        if (!probe.TryValidateNewName(name, out _, out error))
+        {
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
 
     // A project from before Ids: derived from its folder name and creation time (stable across listings, distinct for a
     // later project with the same name), unless taken; then (and for a copied folder's duplicate) a random one.
@@ -559,6 +696,9 @@ public sealed class ProjectStore
         return false;
     }
 
+    /// <summary>The project in <paramref name="folder"/> (its project.json), or null when it has none this version reads.</summary>
+    public static ProjectInfo? ReadProject(string folder) => TryReadMetadata(folder, out var project) ? project : null;
+
     private static bool TryReadMetadata(string folder, out ProjectInfo project)
     {
         project = null!;
@@ -579,10 +719,20 @@ public sealed class ProjectStore
                 return false;
             }
 
+            // The name becomes folder and file names (backups, copies): one edited outside Wisko ("..\\..\\x", a full
+            // path) could point anywhere. Such a project is listed under its folder's name, as Wisko names projects.
+            var name = dto.Name;
+            if (!IsSafeStoredName(name))
+            {
+                var folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+                name = IsSafeStoredName(folderName) ? folderName : "Project";
+                Console.WriteLine($"[ProjectStore] {folder}: the name in its {MetadataFileName} can't be a folder name; listed as \"{name}\"");
+            }
+
             project = new ProjectInfo
             {
                 Id = IsValidId(dto.Id) ? dto.Id! : string.Empty,
-                Name = dto.Name,
+                Name = name,
                 FolderPath = folder,
                 CreatedUtc = dto.CreatedUtc,
                 LastOpenedUtc = dto.LastOpenedUtc,

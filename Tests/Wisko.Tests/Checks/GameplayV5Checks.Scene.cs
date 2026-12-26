@@ -143,7 +143,7 @@ internal static partial class GameplayV5Checks
 
         var flag = Add(workspace, "Flag", new Vector3(0, 1, 30), new Vector3(3, 2, 3), true);
         flag.IsTrigger = true;
-        var walker = Add(workspace, "Walker", new Vector3(0, 2, -20), new Vector3(1.5f, 2, 1.5f), false);
+        Add(workspace, "Walker", new Vector3(0, 2, -20), new Vector3(1.5f, 2, 1.5f), false);
         s = Begin(root, workspace);
         Run(s, 345);
         AssertNoFaults(report, "V5 Wisko.Teleport", s.Faults);
@@ -516,7 +516,7 @@ internal static partial class GameplayV5Checks
         var workspace = new Workspace();
         AddProbe(workspace, "ProbeSight");
         Add(workspace, "Guard", new Vector3(0, 2, 0), new Vector3(2, 4, 2), true);
-        var thief = Add(workspace, "Thief", new Vector3(0, 2, -12), new Vector3(2, 4, 2), false);
+        Add(workspace, "Thief", new Vector3(0, 2, -12), new Vector3(2, 4, 2), false);
         Add(workspace, "Cover", new Vector3(6, 3, -22), new Vector3(6, 6, 1), true);
         Add(workspace, "Hidden", new Vector3(6, 2, -30), new Vector3(2, 4, 2), true);
         var far = Add(workspace, "FarListener", new Vector3(0, 2, 80), new Vector3(1, 1, 1), true);

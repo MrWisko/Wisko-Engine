@@ -10,10 +10,27 @@ namespace Wisko.Engine.Rendering;
 /// of the session (<see cref="ScriptControlled"/>); a FieldOfView change alone does not take it over. Screen points are
 /// window pixels from the top-left (as the mouse), the view the camera projects to being the whole window.
 /// </summary>
-internal sealed class PlayCamera(EditorCamera camera, Func<(int Width, int Height)> viewport, Action<bool>? lockCursor = null) : IScriptCameraHost
+internal sealed class PlayCamera(EditorCamera camera, Func<(int Width, int Height)> viewport, Action<bool>? lockCursor = null, Action<bool?>? showCursor = null) : IScriptCameraHost
 {
     private (Vector3 Position, float Yaw, float Pitch, float FieldOfView)? _saved;
     private bool _mouseLocked;
+    private bool? _cursorVisible;
+
+    /// <summary>A script showed or hid the cursor (Input.SetCursorVisible); null: the game's own setting.</summary>
+    public bool? CursorVisible
+    {
+        get => _cursorVisible;
+        set
+        {
+            if (_cursorVisible == value)
+            {
+                return;
+            }
+
+            _cursorVisible = value;
+            showCursor?.Invoke(value);
+        }
+    }
 
     /// <summary>A script locked the mouse (Input.SetMouseLocked): the window holds and hides the cursor until unlocked or Play stops.</summary>
     public bool MouseLocked
@@ -79,6 +96,7 @@ internal sealed class PlayCamera(EditorCamera camera, Func<(int Width, int Heigh
     public void End()
     {
         MouseLocked = false;
+        CursorVisible = null;
         if (_saved is { } saved)
         {
             camera.Position = saved.Position;

@@ -28,7 +28,7 @@ public sealed record ScriptApiMember(string Name, ScriptApiKind Kind, string Sig
 /// completion, highlighting and help; tests check it against the live sandbox so the two cannot silently drift.
 /// Key and mouse button names come from <see cref="ScriptInputState"/>.
 /// </summary>
-public static class ScriptApiCatalog
+public static partial class ScriptApiCatalog
 {
     private static readonly ScriptApiMember[] GlobalMembers =
     [
@@ -43,7 +43,11 @@ public static class ScriptApiCatalog
         new("Events", ScriptApiKind.Object, "Events", "Named messages between scripts, delivered at the start of the next frame.", "Events"),
         new("Camera", ScriptApiKind.Object, "Camera", "The Play view's camera (changes last until Stop).", "Camera"),
         new("Atmosphere", ScriptApiKind.Object, "Atmosphere", "Sky, sun, ambient light, fog and image settings (changes last until Stop).", "Atmosphere"),
+        new("Decals", ScriptApiKind.Object, "Decals", "Pictures projected onto surfaces: scratches, marks, impacts (Wisko 1.0.0).", "Decals"),
+        new("Audio", ScriptApiKind.Object, "Audio", "Sound: play the project's WAV files (flat or in the world), buses with volume and effects (Wisko 1.0.0).", "Audio"),
         new("Graphics", ScriptApiKind.Object, "Graphics", "Rendering settings: tone mapping, bloom, vignette, ambient occlusion, white balance, shadows, quality (changes last until Stop; Universal renderer).", "Graphics"),
+        new("Materials", ScriptApiKind.Object, "Materials", "The project's shared materials (Assets/Materials): their names and values; object:SetSharedMaterial uses one.", "Materials"),
+        new("Game", ScriptApiKind.Object, "Game", "The game itself: its name and version, whether it runs as an exported game, fullscreen, and Quit() (in the editor, Quit leaves Play).", "Game"),
         new("Shared", ScriptApiKind.Object, "Shared", "One plain table every script of this Play session sees (empty at each Play)."),
         new("Navigation", ScriptApiKind.Object, "Navigation", "Walkable-area paths, reachability and agents that walk objects along them.", "Navigation"),
         new("Perception", ScriptApiKind.Object, "Perception", "View cones, line of sight, sensors and developer-defined noises.", "Perception"),
@@ -127,6 +131,13 @@ public static class ScriptApiCatalog
             new("Transform", ScriptApiKind.Property, "Transform", "Position, rotation and scale of the object.", "Transform"),
             new("Material", ScriptApiKind.Property, "Material", "Its surface: shading, metallic, roughness, glow, transparency, textures (Universal renderer; until Stop).", "Material"),
             new("Light", ScriptApiKind.Property, "Light?", "The light it gives, or nil (AddLight gives it one).", "Light"),
+            new("Sprite", ScriptApiKind.Property, "Sprite?", "Shown as a 2D picture or text in the world instead of its shape, or nil (AddSprite makes it one).", "Sprite"),
+            new("Sound", ScriptApiKind.Property, "PartSound?", "Its own sound (a project WAV file), or nil (AddSound gives it one).", "PartSound"),
+            new("ReflectionProbe", ScriptApiKind.Property, "ReflectionProbe?", "Its reflection probe settings, or nil.", "ReflectionProbe"),
+            new("Canvas", ScriptApiKind.Property, "Canvas?", "The picture a canvas sprite shows, to draw on, or nil (AddCanvas makes it one).", "Canvas"),
+            new("Particles", ScriptApiKind.Property, "ParticleEmitter?", "Its own particle effect's emitter (it follows the object), or nil (AddParticles gives it one).", "ParticleEmitter"),
+            new("DecalCount", ScriptApiKind.Property, "DecalCount: number", "Decals on it (read-only; at most 128, the oldest go first)."),
+            new("MaterialCount", ScriptApiKind.Property, "MaterialCount: number", "Its material slots: a model's materials, 1 for a primitive (read-only)."),
             new("Id", ScriptApiKind.Property, "Id: number", "The object's Id in this Play session (read-only; still readable once destroyed)."),
             new("Type", ScriptApiKind.Property, "Type: string", "The shape (\"Block\", \"Sphere\", ...) or \"Model\" (read-only)."),
             new("Exists", ScriptApiKind.Property, "Exists: boolean", "Whether the object is still in the scene (read-only)."),
@@ -134,6 +145,10 @@ public static class ScriptApiCatalog
             new("GravityEnabled", ScriptApiKind.Property, "GravityEnabled: boolean", "Whether gravity pulls the Part while it is unanchored."),
             new("CanCollide", ScriptApiKind.Property, "CanCollide: boolean", "Whether the Part collides with others."),
             new("IsTrigger", ScriptApiKind.Property, "IsTrigger: boolean", "A trigger detects overlaps (OnTrigger...) and never blocks anything."),
+            new("Collider", ScriptApiKind.Property, "Collider: string", "Its collision shape: \"Default\" (a primitive's shape; a model: none), \"Box\", \"Sphere\", \"Capsule\", \"ConvexHull\", \"Mesh\", \"Compound\" or \"Auto\"."),
+            new("CanTouch", ScriptApiKind.Property, "CanTouch: boolean", "Touches with it raise OnTouched / trigger events (off: it still collides, silently)."),
+            new("CanQuery", ScriptApiKind.Property, "CanQuery: boolean", "Raycasts and overlap queries find it (off: they pass through it)."),
+            new("ContinuousCollision", ScriptApiKind.Property, "ContinuousCollision: boolean", "Sweeps a fast moving body between steps so it cannot pass through thin walls."),
             new("Friction", ScriptApiKind.Property, "Friction: number", "Surface friction, 0 (slippery) to 1 (grippy)."),
             new("Mass", ScriptApiKind.Property, "Mass: number", "The mass physics uses; set a number, or nil for Auto."),
             new("LinearVelocity", ScriptApiKind.Property, "LinearVelocity: Vector3", "Velocity in units per second; on an anchored Part it moves the Part on its own (a moving platform).", "Vector3"),
@@ -171,6 +186,21 @@ public static class ScriptApiCatalog
             new("AttachScript", ScriptApiKind.Function, "AttachScript(path)", "Runs a script from Assets/Scripts on the object while playing (\"Spin.lua\").", "ScriptHandle"),
             new("Destroy", ScriptApiKind.Function, "Destroy()", "Removes the object from the running scene now (Stop brings an authored one back)."),
             new("AddLight", ScriptApiKind.Function, "AddLight([type])", "Gives it a light: \"Point\" (default), \"Spot\" or \"Directional\"; returns object.Light."),
+            new("AddSound", ScriptApiKind.Function, "AddSound(path, options?)", "Gives it a sound (options: Volume, Pitch, Loop, Spatial, MinDistance, MaxDistance, Bus, PlayOnStart); returns object.Sound. It plays on Sound:Play().", "PartSound"),
+            new("RemoveSound", ScriptApiKind.Function, "RemoveSound()", "Stops and removes its sound."),
+            new("AddReflectionProbe", ScriptApiKind.Function, "AddReflectionProbe(options?)", "Makes its box a reflection probe area (Resolution 64/128/256, Realtime, Intensity): shiny surfaces inside reflect the scene around them.", "ReflectionProbe"),
+            new("RemoveReflectionProbe", ScriptApiKind.Function, "RemoveReflectionProbe()", "No longer a reflection probe."),
+            new("AddCanvas", ScriptApiKind.Function, "AddCanvas(width, height, options?)", "Shows it as a picture width x height pixels (8 to 1024) that scripts draw on (options: Sprite settings such as Facing); returns object.Canvas. The picture lasts until Stop.", "Canvas"),
+            new("AddParticles", ScriptApiKind.Function, "AddParticles(effect?, options?)", "Gives it its own particle effect, emitting now and following it: a preset (\"Fire\", \"Smoke\", \"Sparks\", \"Rain\", \"Snow\", \"Dust\", \"Magic\", \"Fountain\", \"Exhaust\"), an effect asset (\"Assets/Effects/Fire.particles.json\") or the default; options are ParticleEmitter settings. Returns object.Particles.", "ParticleEmitter"),
+            new("RemoveParticles", ScriptApiKind.Function, "RemoveParticles()", "Removes its particle effect (its particles go at once)."),
+            new("GetSharedMaterial", ScriptApiKind.Function, "GetSharedMaterial(slot?) -> string?", "The shared material a material slot uses (1 = the first), or nil: its own."),
+            new("SetSharedMaterial", ScriptApiKind.Function, "SetSharedMaterial(name, slot?)", "Gives a material slot a shared material's values (see Materials.Names()) until Stop; nil: its own again, keeping the values."),
+            new("AddDecal", ScriptApiKind.Function, "AddDecal(position, normal, options?) -> boolean", "Projects a picture onto its surface at a world point facing out along normal (options: Texture, Size or Width/Height, Depth, Rotation, Color, Opacity); true when it landed."),
+            new("ClearDecals", ScriptApiKind.Function, "ClearDecals()", "Removes every decal on it."),
+            new("AddSprite", ScriptApiKind.Function, "AddSprite(options?)", "Shows it as a 2D picture (Texture, atlas, Fps) or text (Text) facing the camera; returns object.Sprite.", "Sprite"),
+            new("RemoveSprite", ScriptApiKind.Function, "RemoveSprite()", "Shows its own shape again."),
+            new("GetMaterial", ScriptApiKind.Function, "GetMaterial(slot) -> Material", "One material slot (a number from 1 or a material name): changes only that slot (object.Material changes all).", "Material"),
+            new("GetMaterialNames", ScriptApiKind.Function, "GetMaterialNames() -> {string}", "Its material slots' names in order (a primitive: {\"Material 1\"})."),
             new("RemoveLight", ScriptApiKind.Function, "RemoveLight()", "Takes its light away (object.Light becomes nil)."),
             new("IsGrounded", ScriptApiKind.Function, "IsGrounded(maxDistance?)", "Whether it stands on something within maxDistance (0.15) below it; also the surface as a RaycastResult."),
             new("SetParent", ScriptApiKind.Function, "SetParent(parent, offsetPosition?, offsetRotation?, bone?)", "Follows parent (or one of a model parent's bones) every frame after physics (nil lets go); this Play session only."),
@@ -521,7 +551,7 @@ public static class ScriptApiCatalog
             new("FindAll", ScriptApiKind.Function, "FindAll(name)", "Every GUI element with this name, as a list (empty when none)."),
             new("FindPath", ScriptApiKind.Function, "FindPath(path)", "The element at a path of names from the Canvas (\"HUD/Menu/Play\"), or nil.", "GuiElement"),
             new("FindById", ScriptApiKind.Function, "FindById(id)", "The GUI element with this Id, or nil.", "GuiElement"),
-            new("Create", ScriptApiKind.Function, "Create(type, name? | options?, parent?)", "A new \"Frame\", \"Text\", \"Button\", \"Image\" or \"TextBox\" (gone at Stop). Options: Name, Parent, Position, Size, Anchor, Text, TextColor, Color, FontSize, Visible, ZOrder, Opacity, Image, Enabled, HorizontalAlignment, VerticalAlignment, PlaceholderText, MaxLength, ClearOnSubmit.", "GuiElement"),
+            new("Create", ScriptApiKind.Function, "Create(type, name? | options?, parent?)", "A new element of a type UI.GetTypes() lists (\"Frame\", \"Text\", \"Button\", \"Image\", \"TextBox\", \"ScrollFrame\", \"Toggle\", \"Slider\", \"ProgressBar\", \"Dropdown\"; gone at Stop). Options: Name, Parent, Position, Size, Anchor, Text, TextColor, Color, FontSize, Visible, ZOrder, Opacity, Image, Enabled, HorizontalAlignment, VerticalAlignment, PlaceholderText, MaxLength, ClearOnSubmit, and any other settable property of the type.", "GuiElement"),
             new("MeasureText", ScriptApiKind.Function, "MeasureText(text, fontSize?)", "Returns the text's width and one line's height in pixels in the game GUI's font (for wrapping and fitting)."),
             new("Root", ScriptApiKind.Property, "Root", "The Canvas every top-level element is inside.", "GuiRoot"),
             new("GetCanvasRect", ScriptApiKind.Function, "GetCanvasRect()", "Returns the game view's x, y, width, height in window pixels (to place GUI at a Camera.WorldToScreen point)."),
@@ -535,7 +565,7 @@ public static class ScriptApiCatalog
         [
             new("Id", ScriptApiKind.Property, "Id: number", "The element's Id (read-only)."),
             new("Name", ScriptApiKind.Property, "Name: string", "The element's name (read-only)."),
-            new("Type", ScriptApiKind.Property, "Type: string", "\"Frame\", \"Text\", \"Button\", \"Image\" or \"TextBox\" (read-only)."),
+            new("Type", ScriptApiKind.Property, "Type: string", "The element's type, one of UI.GetTypes() (\"Frame\", \"Slider\", ...; read-only)."),
             new("Visible", ScriptApiKind.Property, "Visible: boolean", "Whether it is drawn (and, for a Button, clickable)."),
             new("Parent", ScriptApiKind.Property, "Parent", "The element it is inside, or UI.Root (set it to move it).", "GuiElement"),
             new("Destroy", ScriptApiKind.Function, "Destroy()", "Removes it and everything inside it (this Play session)."),
@@ -762,6 +792,9 @@ public static class ScriptApiCatalog
             new("UvMode", ScriptApiKind.Property, "UvMode: string", "\"Mesh\" or \"Studs\" (textures tile by world size on primitives)."),
             new("UvScaleX", ScriptApiKind.Property, "UvScaleX: number", "Texture tiling across, 0.01 to 1000."),
             new("UvScaleY", ScriptApiKind.Property, "UvScaleY: number", "Texture tiling down, 0.01 to 1000."),
+            new("UvOffsetX", ScriptApiKind.Property, "UvOffsetX: number", "Texture offset across in repeats, -10000 to 10000 (animate it to scroll a texture)."),
+            new("Slot", ScriptApiKind.Property, "Slot: number?", "The slot this view changes (from object:GetMaterial), nil for object.Material (read-only)."),
+            new("UvOffsetY", ScriptApiKind.Property, "UvOffsetY: number", "Texture offset down in repeats, -10000 to 10000."),
         ],
         ["Light"] =
         [
@@ -791,6 +824,141 @@ public static class ScriptApiCatalog
             new("Tint", ScriptApiKind.Property, "Tint: number", "White balance, -1 (green) to 1 (magenta)."),
             new("Shadows", ScriptApiKind.Property, "Shadows: boolean", "Real-time shadows."),
             new("ShadowDistance", ScriptApiKind.Property, "ShadowDistance: number", "Studs from the camera that the sun's shadows reach, 10 to 2000."),
+            new("Stats", ScriptApiKind.Property, "Stats: RenderStats", "The latest frame's render statistics: a new table each read (read-only; nil = not measured).", "RenderStats"),
+        ],
+        ["ReflectionProbe"] =
+        [
+            new("Resolution", ScriptApiKind.Property, "Resolution: number", "Pixels per cube face: 64, 128 or 256."),
+            new("Realtime", ScriptApiKind.Property, "Realtime: boolean", "Captured all the time (one face per frame) instead of once."),
+            new("Intensity", ScriptApiKind.Property, "Intensity: number", "How strongly the captured scene is reflected, 0 to 2."),
+        ],
+        ["Decals"] =
+        [
+            new("Spawn", ScriptApiKind.Function, "Spawn(position, normal, options?) -> ScriptObject?", "Places a decal on whatever surface lies under the point (within Depth); returns that object, or nil.", "ScriptObject"),
+        ],
+        ["Canvas"] =
+        [
+            new("Width", ScriptApiKind.Property, "Width: number", "Pixels across (read-only)."),
+            new("Height", ScriptApiKind.Property, "Height: number", "Pixels down (read-only)."),
+            new("Clear", ScriptApiKind.Function, "Clear(color?)", "Fills it with a colour (\"#RRGGBB\" or \"#RRGGBBAA\"; default: transparent)."),
+            new("SetPixel", ScriptApiKind.Function, "SetPixel(x, y, color)", "One pixel (0, 0 is the top left)."),
+            new("GetPixel", ScriptApiKind.Function, "GetPixel(x, y) -> string", "A pixel's colour as \"#RRGGBBAA\"."),
+            new("FillRect", ScriptApiKind.Function, "FillRect(x, y, width, height, color)", "A filled rectangle (half-transparent colours blend)."),
+            new("DrawRect", ScriptApiKind.Function, "DrawRect(x, y, width, height, color, thickness?)", "A rectangle's outline."),
+            new("DrawLine", ScriptApiKind.Function, "DrawLine(x1, y1, x2, y2, color, thickness?)", "A line with soft edges."),
+            new("FillCircle", ScriptApiKind.Function, "FillCircle(x, y, radius, color)", "A filled circle with soft edges."),
+            new("DrawCircle", ScriptApiKind.Function, "DrawCircle(x, y, radius, color, thickness?)", "A ring."),
+            new("DrawText", ScriptApiKind.Function, "DrawText(text, x, y, size?, color?)", "Text with its top left at x, y, size pixels tall (default 16, white)."),
+            new("DrawImage", ScriptApiKind.Function, "DrawImage(path, x, y, width?, height?)", "A project image (\"Assets/Textures/logo.png\"), scaled into the rectangle (default: its own size)."),
+        ],
+        ["Game"] =
+        [
+            new("Name", ScriptApiKind.Property, "Name: string", "The game's name (an exported game: its product name; the editor: the export settings' name, else the project's name). Read-only."),
+            new("Version", ScriptApiKind.Property, "Version: string", "The game's version, such as \"1.0.0\" (the editor: the export settings' version, else \"\"). Read-only."),
+            new("IsExported", ScriptApiKind.Property, "IsExported: boolean", "True in an exported game, false in the editor's Play. Read-only."),
+            new("Fullscreen", ScriptApiKind.Property, "Fullscreen: boolean", "Whether the game fills the screen; set it to switch (an exported game remembers the player's choice)."),
+            F("Quit", "Quit()", "Ends the game after this frame (an exported game closes its window; the editor leaves Play)."),
+        ],
+        ["Materials"] =
+        [
+            new("Names", ScriptApiKind.Function, "Names() -> { string }", "The shared materials' names, sorted."),
+            new("Get", ScriptApiKind.Function, "Get(name) -> table?", "A shared material's values (Name, Path and the Material keys: Shading, Tint, Metallic, Roughness, ...), or nil."),
+        ],
+        ["Sprite"] =
+        [
+            new("Texture", ScriptApiKind.Property, "Texture: string?", "A project image, or nil (a rectangle in its colour)."),
+            new("Columns", ScriptApiKind.Property, "Columns: number", "Atlas columns (1 to 64)."),
+            new("Rows", ScriptApiKind.Property, "Rows: number", "Atlas rows (1 to 64)."),
+            new("Frame", ScriptApiKind.Property, "Frame: number", "The frame shown (0 = top-left); the first frame when animating."),
+            new("LastFrame", ScriptApiKind.Property, "LastFrame: number", "Animating: the last frame (0: the atlas's last)."),
+            new("Fps", ScriptApiKind.Property, "Fps: number", "Frames per second, 0 (still) to 120."),
+            new("Loop", ScriptApiKind.Property, "Loop: boolean", "Animating: starts over at the end."),
+            new("Facing", ScriptApiKind.Property, "Facing: string", "\"Billboard\" (faces the camera), \"Upright\" (turns about its up axis) or \"Fixed\" (turned with the object)."),
+            new("Opacity", ScriptApiKind.Property, "Opacity: number", "0 to 1."),
+            new("Additive", ScriptApiKind.Property, "Additive: boolean", "Glows over what is behind instead of covering it."),
+            new("Lit", ScriptApiKind.Property, "Lit: boolean", "The scene's light darkens and colours it (off: its own colours)."),
+            new("Text", ScriptApiKind.Property, "Text: string?", "Text shown instead of the image (its height is the object's Size.Y; colour: the object's Color)."),
+            new("TextBackground", ScriptApiKind.Property, "TextBackground: boolean", "A dark panel behind the text."),
+        ],
+        ["PartSound"] =
+        [
+            new("Play", ScriptApiKind.Function, "Play()", "Starts it (again from the beginning)."),
+            new("Stop", ScriptApiKind.Function, "Stop(fadeSeconds?)", "Stops it, at once or fading out."),
+            new("Pause", ScriptApiKind.Function, "Pause()", "Pauses it where it is."),
+            new("Resume", ScriptApiKind.Function, "Resume()", "Continues a paused sound."),
+            new("Clip", ScriptApiKind.Property, "Clip: string", "The project WAV file (\"Assets/Sounds/engine.wav\")."),
+            new("Volume", ScriptApiKind.Property, "Volume: number", "0 to 4 (1 = as recorded)."),
+            new("Pitch", ScriptApiKind.Property, "Pitch: number", "Speed and pitch, 0.1 to 4."),
+            new("Loop", ScriptApiKind.Property, "Loop: boolean", "Plays again when it ends."),
+            new("PlayOnStart", ScriptApiKind.Property, "PlayOnStart: boolean", "Starts when Play starts."),
+            new("Spatial", ScriptApiKind.Property, "Spatial: boolean", "Heard from the object (louder near, panned); off: the same everywhere."),
+            new("MinDistance", ScriptApiKind.Property, "MinDistance: number", "Full level within this many studs."),
+            new("MaxDistance", ScriptApiKind.Property, "MaxDistance: number", "Silent beyond this many studs."),
+            new("Bus", ScriptApiKind.Property, "Bus: string", "\"Effects\", \"Music\", \"Ambient\", \"UI\" or \"Master\"."),
+            new("IsPlaying", ScriptApiKind.Property, "IsPlaying: boolean", "Whether it plays now (read-only)."),
+        ],
+        ["Audio"] =
+        [
+            new("Play", ScriptApiKind.Function, "Play(path, options?) -> Sound", "Plays a project WAV file (options: Volume, Pitch, Loop, Bus, Position, MinDistance, MaxDistance, Pan, FadeIn, StartTime).", "Sound"),
+            new("PlayAt", ScriptApiKind.Function, "PlayAt(path, position, options?) -> Sound", "Plays a sound heard from a point in the world.", "Sound"),
+            new("Preload", ScriptApiKind.Function, "Preload(path)", "Loads a sound ahead of its first play (no hitch then)."),
+            new("StopAll", ScriptApiKind.Function, "StopAll()", "Stops every sound."),
+            new("SetBusVolume", ScriptApiKind.Function, "SetBusVolume(bus, volume)", "A bus's volume, 0 to 2 (Master, Music, Effects, Ambient, UI or a made one)."),
+            new("GetBusVolume", ScriptApiKind.Function, "GetBusVolume(bus) -> number", "A bus's volume."),
+            new("SetBusMuted", ScriptApiKind.Function, "SetBusMuted(bus, muted)", "Silences a bus (or not)."),
+            new("CreateBus", ScriptApiKind.Function, "CreateBus(name)", "A new bus feeding Master (up to 32)."),
+            new("GetBuses", ScriptApiKind.Function, "GetBuses() -> {string}", "The bus names, Master first."),
+            new("SetBusEffect", ScriptApiKind.Function, "SetBusEffect(bus, effect, settings | nil)", "LowPass/HighPass { Cutoff }, Echo { Delay, Feedback, Mix }, Reverb { Room, Damping, Mix }; nil removes it."),
+            new("GetSounds", ScriptApiKind.Function, "GetSounds() -> {string}", "The project's sounds (Assets/Sounds/*.wav)."),
+        ],
+        ["Sound"] =
+        [
+            new("Stop", ScriptApiKind.Function, "Stop(fadeSeconds?)", "Stops it, at once or fading out."),
+            new("Pause", ScriptApiKind.Function, "Pause()", "Pauses it."),
+            new("Resume", ScriptApiKind.Function, "Resume()", "Continues it."),
+            new("Volume", ScriptApiKind.Property, "Volume: number", "0 to 4."),
+            new("Pitch", ScriptApiKind.Property, "Pitch: number", "0.1 to 4."),
+            new("Loop", ScriptApiKind.Property, "Loop: boolean", "Plays again when it ends."),
+            new("Position", ScriptApiKind.Property, "Position: Vector3?", "Where it is heard from; nil: flat.", "Vector3"),
+            new("Pan", ScriptApiKind.Property, "Pan: number", "-1 (left) to 1 (right) for a flat sound."),
+            new("Time", ScriptApiKind.Property, "Time: number", "Seconds into the sound (set it to jump)."),
+            new("IsPlaying", ScriptApiKind.Property, "IsPlaying: boolean", "Whether it plays now (read-only; false once it ended)."),
+            new("Length", ScriptApiKind.Property, "Length: number", "The sound's length in seconds (read-only)."),
+            new("Bus", ScriptApiKind.Property, "Bus: string", "Its bus (read-only)."),
+            new("Path", ScriptApiKind.Property, "Path: string", "Its project file (read-only)."),
+        ],
+        ["RenderStats"] =
+        [
+            new("Available", ScriptApiKind.Property, "Available: boolean", "Whether a frame has been rendered (false headless: every measurement is nil)."),
+            new("Renderer", ScriptApiKind.Property, "Renderer: string", "\"Universal\", \"Classic\" or \"None\"."),
+            new("Backend", ScriptApiKind.Property, "Backend: string", "\"OpenGL\" or \"Metal\"."),
+            new("Frame", ScriptApiKind.Property, "Frame: number", "Frames rendered this session."),
+            new("DrawCalls", ScriptApiKind.Property, "DrawCalls: number?", "Every draw call: surfaces, shadow maps and post passes (nil on Classic)."),
+            new("SurfaceDrawCalls", ScriptApiKind.Property, "SurfaceDrawCalls: number?", "Draw calls of the main view's surfaces and sky."),
+            new("ShadowDrawCalls", ScriptApiKind.Property, "ShadowDrawCalls: number?", "Draw calls into shadow maps and the depth prepass."),
+            new("PostPasses", ScriptApiKind.Property, "PostPasses: number?", "Post-processing passes (bloom, composite, FXAA, depth copy)."),
+            new("VisibleObjects", ScriptApiKind.Property, "VisibleObjects: number?", "Objects gathered for the frame (before culling)."),
+            new("ObjectsDrawn", ScriptApiKind.Property, "ObjectsDrawn: number?", "Object draws in the main view."),
+            new("ObjectsCulled", ScriptApiKind.Property, "ObjectsCulled: number?", "Objects left out by frustum culling."),
+            new("Lights", ScriptApiKind.Property, "Lights: number?", "Lights in the frame (at most 64)."),
+            new("Triangles", ScriptApiKind.Property, "Triangles: number?", "Triangles drawn in the main view."),
+            new("ShadowMapsRendered", ScriptApiKind.Property, "ShadowMapsRendered: number?", "Shadow maps redrawn this frame."),
+            new("MaterialChanges", ScriptApiKind.Property, "MaterialChanges: number?", "Draws whose material differed from the draw before (OpenGL)."),
+            new("TextureBinds", ScriptApiKind.Property, "TextureBinds: number?", "Texture binds of the surface draws (OpenGL)."),
+            new("ProgramChanges", ScriptApiKind.Property, "ProgramChanges: number?", "Shader switches between surface draws (OpenGL)."),
+            new("CollectMs", ScriptApiKind.Property, "CollectMs: number?", "CPU ms gathering objects and lights."),
+            new("SceneCpuMs", ScriptApiKind.Property, "SceneCpuMs: number?", "CPU ms submitting the 3D view."),
+            new("UpdateCpuMs", ScriptApiKind.Property, "UpdateCpuMs: number?", "CPU ms of the update (scripts, physics, editor)."),
+            new("FrameCpuMs", ScriptApiKind.Property, "FrameCpuMs: number?", "CPU ms of update plus rendering (presenting excluded)."),
+            new("GpuMs", ScriptApiKind.Property, "GpuMs: number?", "GPU ms of the 3D view (OpenGL timer queries, a few frames late; nil on Metal)."),
+            new("GpuBytes", ScriptApiKind.Property, "GpuBytes: number?", "Bytes of render targets, shadow maps and renderer textures."),
+            new("Textures", ScriptApiKind.Property, "Textures: number?", "Material textures on the GPU."),
+            new("Meshes", ScriptApiKind.Property, "Meshes: number?", "Meshes on the GPU (models, primitives, environment)."),
+            new("Programs", ScriptApiKind.Property, "Programs: number?", "Shader programs."),
+            new("ManagedBytes", ScriptApiKind.Property, "ManagedBytes: number?", "Managed (GC) memory of the process."),
+            new("AverageFrameCpuMs", ScriptApiKind.Property, "AverageFrameCpuMs: number?", "FrameCpuMs averaged over the last 60 frames."),
+            new("AverageGpuMs", ScriptApiKind.Property, "AverageGpuMs: number?", "GpuMs averaged over the last 60 frames."),
+            new("AverageDrawCalls", ScriptApiKind.Property, "AverageDrawCalls: number?", "DrawCalls averaged over the last 60 frames."),
         ],
         ["RaycastResult"] =
         [
@@ -908,7 +1076,7 @@ public static class ScriptApiCatalog
 
     private static readonly HashSet<string> EngineGlobals = new(StringComparer.Ordinal)
     {
-        "self", "Scene", "Time", "Input", "UI", "Timer", "Physics", "Vector3", "Events", "Camera", "Atmosphere", "Graphics", "Shared",
+        "self", "Scene", "Time", "Input", "UI", "Timer", "Physics", "Vector3", "Events", "Camera", "Atmosphere", "Graphics", "Materials", "Game", "Audio", "Decals", "Shared",
         "Navigation", "Perception", "Random", "Noise", "Path", "GameTime", "GameSave", "Cameras", "Particles", "DebugDraw"
     };
     private static readonly HashSet<string> BuiltinGlobals = new(
@@ -916,21 +1084,21 @@ public static class ScriptApiCatalog
         StringComparer.Ordinal);
 
     /// <summary>Every global a script environment contains (engine objects and the sandbox's standard set).</summary>
-    public static IReadOnlyList<ScriptApiMember> Globals => GlobalMembers;
+    public static IReadOnlyList<ScriptApiMember> Globals => Merged.Value.Globals;
 
     /// <summary>The functions a script may define for the engine to call.</summary>
     public static IReadOnlyList<ScriptApiMember> Lifecycle => LifecycleMembers;
 
     /// <summary>Names of the member lists (Scene, ScriptObject, ScriptHandle, Transform, Vector3, Vector3Library, Time, Input, UI,
     /// GuiRoot, GuiElement, Connection, Events, Timer, TimerHandle, Physics, RaycastResult, Contact, Camera, Atmosphere, and the standard libraries math, string, table, utf8, coroutine, package, os, debug).</summary>
-    public static IEnumerable<string> MemberTables => Tables.Keys;
+    public static IEnumerable<string> MemberTables => Merged.Value.Tables.Keys;
 
     public static IReadOnlyList<ScriptApiMember> GetMembers(string memberTable) =>
-        Tables.TryGetValue(memberTable, out var members) ? members : [];
+        Merged.Value.Tables.TryGetValue(memberTable, out var members) ? members : [];
 
     public static bool TryGetGlobal(string name, out ScriptApiMember member)
     {
-        foreach (var global in GlobalMembers)
+        foreach (var global in Merged.Value.Globals)
         {
             if (global.Name == name)
             {
@@ -943,7 +1111,7 @@ public static class ScriptApiCatalog
         return false;
     }
 
-    public static bool IsEngineGlobal(string name) => EngineGlobals.Contains(name);
+    public static bool IsEngineGlobal(string name) => Merged.Value.Engine.Contains(name);
 
     public static bool IsBuiltinGlobal(string name) => BuiltinGlobals.Contains(name);
 

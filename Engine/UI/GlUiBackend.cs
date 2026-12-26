@@ -36,9 +36,16 @@ internal sealed class GlUiBackend(FontLibrary fonts) : IUiBackend
 
     public void DestroyTexture(UiTexture texture) => Textures.Destroy(texture);
 
+    public Gui.IGuiCanvas? CreateGuiCanvas(FontLibrary fonts)
+    {
+        var canvas = new GlGuiCanvas(fonts);
+        canvas.Initialize();
+        return canvas;
+    }
+
     private sealed class GlTextureFactory : IUiTextureFactory
     {
-        public UiTexture Create(byte[] rgba, int width, int height) => new(ImageQuadRenderer.CreateTexture(rgba, width, height));
+        public UiTexture Create(byte[] rgba, int width, int height) => new(ImageQuadRenderer.CreateTexture(rgba, width, height), width, height);
 
         public void Destroy(UiTexture texture) => ImageQuadRenderer.DeleteTexture(texture.Id);
     }

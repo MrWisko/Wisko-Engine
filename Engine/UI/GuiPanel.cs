@@ -32,7 +32,16 @@ internal enum GuiProp
     AlignTop,
     AlignMiddle,
     AlignBottom,
-    Enabled
+    Enabled,
+
+    /// <summary>An Image's picture: a project path ("Assets/..."), or empty for none.</summary>
+    ImagePath,
+
+    /// <summary>A generated property (<see cref="GuiPanelControl.Key"/>: its name in <see cref="GuiPropertyRegistry"/>).</summary>
+    Extended,
+
+    /// <summary>A place preset (<see cref="GuiPanelControl.Key"/>: "anchorX,anchorY"): anchor point and position scale together.</summary>
+    Place
 }
 
 internal enum GuiPanelControlKind
@@ -41,11 +50,14 @@ internal enum GuiPanelControlKind
     Checkbox,
     Slider,
     Toggle,
-    Swatch
+    Swatch,
+
+    /// <summary>A value from a list (an enum): a click moves to the next one.</summary>
+    Cycle
 }
 
 /// <summary>One control of the Properties area: what it edits, where it is, its text (or label) and whether it is on.</summary>
-internal readonly record struct GuiPanelControl(GuiProp Prop, GuiPanelControlKind Kind, UiBox Box, string Text, bool On, Vector3 Color);
+internal readonly record struct GuiPanelControl(GuiProp Prop, GuiPanelControlKind Kind, UiBox Box, string Text, bool On, Vector3 Color, string? Key = null);
 
 /// <summary>One hierarchy row: an element (null for the Canvas), its depth and where it is.</summary>
 internal readonly record struct GuiTreeRow(GuiElement? Element, int Depth, UiBox Box);
@@ -61,7 +73,8 @@ internal readonly record struct GuiPanelView(
     bool CaretVisible,
     GuiTreeRow? DropTarget,
     float MouseX,
-    float MouseY);
+    float MouseY,
+    string? EditingKey = null);
 
 /// <summary>
 /// The UI section's right-hand panel: a "UI" title, the Hierarchy (Canvas and every element, always expanded, indented by
@@ -85,6 +98,7 @@ internal sealed class GuiPanel : IDisposable
     private const float Gap = 4f;
     private const float TextScale = 1.85f;
     private const float SmallTextScale = 1.65f;
+    private const float SubLabelHeight = 18f;
 
     private static readonly Vector3 Fill = new(0.12f, 0.13f, 0.15f);
     private static readonly Vector3 Separator = new(0.22f, 0.24f, 0.28f);
@@ -128,6 +142,23 @@ internal sealed class GuiPanel : IDisposable
 
     public static string Hex(GuiColor color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
 
+    /// <summary>"GradientRotation" → "Gradient Rotation" (property names as the inspector labels them).</summary>
+    public static string Words(string name)
+    {
+        var text = new System.Text.StringBuilder(name.Length + 4);
+        for (var i = 0; i < name.Length; i++)
+        {
+            if (i > 0 && char.IsUpper(name[i]) && !char.IsUpper(name[i - 1]))
+            {
+                text.Append(' ');
+            }
+
+            text.Append(name[i]);
+        }
+
+        return text.ToString();
+    }
+
     /// <summary>The text a field shows (and typing starts from) for an element.</summary>
     public static string ValueText(GuiProp prop, GuiElement element) => prop switch
     {
@@ -148,6 +179,7 @@ internal sealed class GuiPanel : IDisposable
         GuiProp.Text => element switch { GuiText t => t.Text, GuiButton b => b.Text, _ => "" },
         GuiProp.FontSize => element switch { GuiText t => t.FontSize.ToString(CultureInfo.InvariantCulture), GuiButton b => b.FontSize.ToString(CultureInfo.InvariantCulture), _ => "" },
         GuiProp.TextColor => element switch { GuiText t => Hex(t.TextColor), GuiButton b => Hex(b.TextColor), _ => "" },
+        GuiProp.ImagePath => element is GuiImage image ? image.Image : "",
         _ => ""
     };
 
@@ -187,12 +219,16 @@ internal sealed class GuiPanel : IDisposable
         _propertiesScroll = propertiesScroll;
     }
 
+    /// <summary>The text a generated property's field shows (and typing starts from).</summary>
+    public static string ExtendedText(GuiElement element, string key) =>
+        GuiPropertyRegistry.Find(element.Type, key) is { } property ? GuiPropertyRegistry.Format(property.Get(element)) : string.Empty;
+
     /// <summary>The typed field of a property (colours also have a swatch, which is not it).</summary>
-    public UiBox? ControlBox(GuiProp prop)
+    public UiBox? ControlBox(GuiProp prop, string? key = null)
     {
         foreach (var control in Controls)
         {
-            if (control.Prop == prop && control.Kind == GuiPanelControlKind.Field)
+            if (control.Prop == prop && control.Key == key && control.Kind == GuiPanelControlKind.Field)
             {
                 return control.Box;
             }
@@ -231,12 +267,14 @@ internal sealed class GuiPanel : IDisposable
         _ui.SetClip(new UiClip(Properties.X, Properties.Y + 1f, Properties.Width, MathF.Max(0f, Properties.Height - 1f)));
         foreach (var (label, y) in Labels)
         {
-            // "#Header", "~muted note" (both the full width), or a row label.
+            // "#Header", "~muted note", "=label on a line of its own" (all three the full width), or a row label.
             var isHeader = label.StartsWith('#');
             var isNote = label.StartsWith('~');
-            var shown = isHeader || isNote ? label[1..] : label;
-            _ui.DrawString(panel.X + Padding, y + (PropertyRowHeight - _ui.MeasureLineHeight(SmallTextScale)) * 0.5f,
-                UiText.Fit(_ui, shown, isHeader || isNote ? panel.Width - Padding * 2f : LabelWidth - 4f, SmallTextScale),
+            var isLine = label.StartsWith('=');
+            var shown = isHeader || isNote || isLine ? label[1..] : label;
+            var lineY = isLine ? y + (SubLabelHeight - _ui.MeasureLineHeight(SmallTextScale)) * 0.5f + 2f : y + (PropertyRowHeight - _ui.MeasureLineHeight(SmallTextScale)) * 0.5f;
+            _ui.DrawString(panel.X + Padding, lineY,
+                UiText.Fit(_ui, shown, isHeader || isNote || isLine ? panel.Width - Padding * 2f : LabelWidth - 4f, SmallTextScale),
                 isHeader ? SectionText : isNote || !view.Editable ? Muted : Text, SmallTextScale, isHeader ? FontWeight.SemiBold : FontWeight.Regular);
         }
 
@@ -379,6 +417,74 @@ internal sealed class GuiPanel : IDisposable
                 y += PropertyRowHeight;
                 Color("Text Color", GuiProp.TextColor, button.TextColor, element);
                 break;
+            case GuiImage:
+                Header("Image");
+                Field("Picture", GuiProp.ImagePath, element);
+                break;
+        }
+
+        // Place: the anchor point and the position's scale together (offsets 0), for the nine usual spots.
+        Header("Place  (anchor + position)");
+        foreach (var (rowLabel, ay) in new[] { ("Top", 0f), ("Middle", 0.5f), ("Bottom", 1f) })
+        {
+            Row(rowLabel);
+            var width = (full - Gap * 2f) / 3f;
+            var column = 0;
+            foreach (var (text, ax) in new[] { ("Left", 0f), ("Center", 0.5f), ("Right", 1f) })
+            {
+                var on = element.AnchorPoint == new GuiPoint(ax, ay) && element.Position == new GuiDim2(ax, 0f, ay, 0f);
+                Controls.Add(new GuiPanelControl(GuiProp.Place, GuiPanelControlKind.Toggle, Box(fieldsX + column * (width + Gap), width), text, on, default,
+                    string.Create(CultureInfo.InvariantCulture, $"{ax},{ay}")));
+                column++;
+            }
+
+            y += PropertyRowHeight;
+        }
+
+        // Every other property, generated from the registry (the same list Lua, UI.json and tweens use), grouped by category:
+        // the type's own first, then appearance, size, layout and behaviour.
+        var properties = GuiPropertyRegistry.For(element.Type).Where(p => p.Set is not null && !p.ReadOnly && !p.HideInInspector).ToList();
+        var common = new[] { "Appearance", "Size", "Layout", "Behaviour" };
+        var categories = properties.Select(p => p.Category.Length > 0 ? p.Category : "More").Distinct()
+            .OrderBy(c => Array.IndexOf(common, c) is var i && i < 0 ? -1 : i).ToList();
+        foreach (var category in categories)
+        {
+            Header(category);
+            foreach (var property in properties.Where(p => (p.Category.Length > 0 ? p.Category : "More") == category))
+            {
+                var label = Words(property.Name);
+                // A label longer than the label column gets a line of its own above its control.
+                if (_ui is not null && _ui.MeasureWidth(label, SmallTextScale) > LabelWidth - 4f)
+                {
+                    Labels.Add(("=" + label, y));
+                    y += SubLabelHeight;
+                }
+                else
+                {
+                    Row(label);
+                }
+
+                var value = property.Get(element);
+                switch (value)
+                {
+                    case bool on:
+                        Controls.Add(new GuiPanelControl(GuiProp.Extended, GuiPanelControlKind.Checkbox, new UiBox(right - 16f, y + 5f, 16f, 16f), "", on, default, property.Name));
+                        break;
+                    case Enum choice:
+                        Controls.Add(new GuiPanelControl(GuiProp.Extended, GuiPanelControlKind.Cycle, Box(fieldsX, full), choice.ToString(), false, default, property.Name));
+                        break;
+                    case GuiRgba color:
+                        Controls.Add(new GuiPanelControl(GuiProp.Extended, GuiPanelControlKind.Swatch, Box(fieldsX, 20f), "", false, color.ToVector3(), property.Name));
+                        Controls.Add(new GuiPanelControl(GuiProp.Extended, GuiPanelControlKind.Field, Box(fieldsX + 20f + Gap, full - 20f - Gap),
+                            GuiPropertyRegistry.Format(value), false, default, property.Name));
+                        break;
+                    default:
+                        Controls.Add(new GuiPanelControl(GuiProp.Extended, GuiPanelControlKind.Field, Box(fieldsX, full), GuiPropertyRegistry.Format(value), false, default, property.Name));
+                        break;
+                }
+
+                y += PropertyRowHeight;
+            }
         }
 
         PropertiesContentHeight = y + scroll - Properties.Y + 8f;
@@ -434,8 +540,15 @@ internal sealed class GuiPanel : IDisposable
         var hovered = view.Editable && box.Contains(view.MouseX, view.MouseY);
         switch (control.Kind)
         {
+            case GuiPanelControlKind.Cycle:
+                _ui.DrawRect(box.X, box.Y, box.Width, box.Height, hovered ? RowHover : ButtonFill);
+                _ui.DrawBorderRect(box.X, box.Y, box.Width, box.Height, hovered ? BoxBorder : FieldBorder, 1f);
+                _ui.DrawString(box.X + 5f, box.Y + (box.Height - _ui.MeasureLineHeight(SmallTextScale)) * 0.5f, UiText.Fit(_ui, control.Text, box.Width - 22f, SmallTextScale),
+                    view.Editable ? Text : Muted, SmallTextScale);
+                UiIcons.DrawCaretRight(_ui, box.X + box.Width - 9f, box.Y + box.Height * 0.5f, 6f, view.Editable ? Text : Muted);
+                return;
             case GuiPanelControlKind.Field:
-                if (view.EditingProp == control.Prop && !view.EditingInTree)
+                if (view.EditingProp == control.Prop && view.EditingKey == control.Key && !view.EditingInTree)
                 {
                     DrawEditText(box, view);
                     return;

@@ -13,7 +13,10 @@ internal enum TextPromptResult
 }
 
 /// <summary>What a <see cref="TextPrompt"/> asks for: its wording and how long the answer may be.</summary>
-internal sealed record TextPromptOptions(string Title, string Subtitle, string ConfirmLabel, int MaxLength, string Placeholder = "")
+/// <remarks><see cref="Initial"/> is the text the field starts with (an existing value to edit); <see cref="What"/> names
+/// the value in the too-long message.</remarks>
+internal sealed record TextPromptOptions(string Title, string Subtitle, string ConfirmLabel, int MaxLength, string Placeholder = "",
+    string Initial = "", string What = "Name")
 {
     /// <summary>The project name prompt (naming an unnamed world before it is kept, or before assets are added).</summary>
     public static TextPromptOptions ProjectName(string subtitle = "A name is required to keep this project.") =>
@@ -70,7 +73,7 @@ internal sealed class TextPrompt : IDisposable
     {
         _options = options;
         IsOpen = true;
-        _text = string.Empty;
+        _text = options.Initial.Length > options.MaxLength ? options.Initial[..options.MaxLength] : options.Initial;
         _error = null;
         _caretTime = 0f;
     }
@@ -110,7 +113,7 @@ internal sealed class TextPrompt : IDisposable
 
             if (_text.Length >= _options.MaxLength)
             {
-                _error = $"Name must be {_options.MaxLength} characters or fewer";
+                _error = $"{_options.What} must be {_options.MaxLength} characters or fewer";
                 break;
             }
 

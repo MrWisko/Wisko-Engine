@@ -31,6 +31,9 @@ public sealed class GuiDocument
     /// <summary>Changes on every edit; a copy starts its own count.</summary>
     public long Version { get; private set; }
 
+    /// <summary>Changes with every edit that can move or resize something (structure, geometry, visibility, text); not with paint-only changes.</summary>
+    public long LayoutVersion { get; private set; }
+
     /// <summary>Elements in the document (the Canvas not counted).</summary>
     public int Count => _byId.Count;
 
@@ -136,6 +139,12 @@ public sealed class GuiDocument
     }
 
     /// <summary>
+    /// A copy of an element and everything inside it that is in no document (Ids 0): for a clipboard; give it to
+    /// <see cref="Add{T}"/> (any document) to place it, with fresh Ids.
+    /// </summary>
+    public static GuiElement CopyDetached(GuiElement source) => CopySubtree(source, keepIds: false);
+
+    /// <summary>
     /// An independent deep copy: the same element types, Ids, NextId, hierarchy, sibling order and properties. Changing
     /// either document afterwards never changes the other.
     /// </summary>
@@ -233,7 +242,14 @@ public sealed class GuiDocument
         }
     }
 
-    internal void Touch() => Version++;
+    internal void Touch()
+    {
+        Version++;
+        LayoutVersion++;
+    }
+
+    /// <summary>A change to how something is drawn only (a colour, transparency): the layout stays valid.</summary>
+    internal void TouchPaint() => Version++;
 
     // Loading: the trees read from UI.json (detached, each element's Id as saved, 0 when it had none). The first element
     // (parents before children) with a given positive Id keeps it; a missing, invalid or repeated Id gets a fresh one

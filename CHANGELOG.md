@@ -1,6 +1,41 @@
 # Changelog
 
-## 0.1.0 (not yet released)
+## 1.0.0
+
+The first stable release of Wisko, for Windows.
+
+**New**
+
+- **Workspaces:** one folder for your projects, reusable models, textures, sounds and scripts, exported games, backups
+  and your own templates. Projects can be duplicated, imported, backed up (checked ZIP files) and restored.
+- **Export Game:** a project becomes a standalone Windows game, as a folder, ZIP or installer, with its own .NET
+  runtime. Players need nothing else installed.
+- **GUI editor:** build menus, HUDs and dialogs visually; everything is scriptable from Lua.
+- **Audio:** WAV, OGG Vorbis and MP3 sounds, an Audio panel and a mixer.
+- **Sprites, particles, 2D drawing and decals.**
+- **Physics:** collider shapes, triggers, collision groups, joints and continuous collision.
+- **Immersive Play** (the game alone in the window, optionally fullscreen) and **Debug Play** (inside the editor).
+- Eight project templates, and a generated Lua API reference with editor definitions.
+
+**Reliability**
+
+- An unreadable settings file or scene entry is kept aside, never overwritten by the next save.
+- Runaway Lua pattern matching and table operations stop at the instruction budget instead of freezing the editor.
+- Exports refuse a game runtime built from different engine code.
+- A project's name can no longer place its backups outside the backups folder.
+
+**Fixed**
+
+- Add Meshes and Import Model no longer leave the new object floating in the air: it now rests on the baseplate or Part
+  that the centre of the view looks at (against a wall, it rests on the ground below; beside another Part, never inside
+  it). It floats in front of the camera only when the view looks at nothing. Before, it always appeared a fixed
+  distance in front of the camera, so from the default view a new Cube floated 74 studs up.
+
+**Changed**
+
+- macOS development is temporarily suspended while Windows is prioritized: there is no macOS download for 1.0.0.
+
+## 0.1.0 (2026-11-14)
 
 The first public release of Wisko.
 

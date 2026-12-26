@@ -55,4 +55,35 @@ internal static class NativeFilePicker
             return FilePickResult.Failed;
         }
     }
+
+    /// <summary>Native "choose folder" dialog (the Export Game window's export folder), opening in <paramref name="defaultFolder"/> when it exists.</summary>
+    public static FilePickResult TryPickFolder(string? defaultFolder, out string? path, out string? error)
+    {
+        path = null;
+        error = null;
+        if (VisualCppRuntime.FileDialogsBlocked)
+        {
+            error = VisualCppRuntime.ShortProblem;
+            return FilePickResult.Failed;
+        }
+
+        try
+        {
+            var startIn = defaultFolder is not null && Directory.Exists(defaultFolder) ? defaultFolder : null;
+            var status = Nfd.PickFolder(out var picked, startIn!);
+            if (status == NfdStatus.Ok && !string.IsNullOrEmpty(picked))
+            {
+                path = picked;
+                return FilePickResult.Picked;
+            }
+
+            return FilePickResult.Cancelled;
+        }
+        catch (Exception ex) when (ex is NfdException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            error = ex is NfdException ? ex.Message : "Folder picker is not available on this platform";
+            Console.WriteLine($"[FilePicker] {ex.GetType().Name}: {ex.Message}");
+            return FilePickResult.Failed;
+        }
+    }
 }

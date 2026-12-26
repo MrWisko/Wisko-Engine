@@ -50,6 +50,7 @@ public sealed partial class SceneScriptRuntime : IScriptGameplayScene, INavObsta
     private void EndGameplayFrame()
     {
         var gravity = _physics is { IsDisposed: false } physics ? physics.Gravity : PhysicsSettings.Default.Gravity;
+        _gameplay.UpdatePartParticles(IsPresent);
         _gameplay.EndFrame(_frameSeconds, _frameRealSeconds, _camera, gravity, PoseForCamera);
     }
 

@@ -117,7 +117,7 @@ internal static class PartSnap
         deltaSizeAdjust = 0f;
         var proposedAabb = PartBounds.GetWorldAabb(part, proposedPosition, proposedSize);
         var axis = DominantAxis(outwardWorldNormal);
-        var projection = GetAxisComponent(outwardWorldNormal, axis);
+        var projection = ResizeGizmoMath.GetAxisComponent(outwardWorldNormal, axis);
         if (global::System.Math.Abs(projection) < 1e-4f)
         {
             return false;
@@ -125,8 +125,8 @@ internal static class PartSnap
 
         var movingIsMax = projection > 0f;
         var movingCoord = movingIsMax
-            ? GetAxisComponent(proposedAabb.Max, axis)
-            : GetAxisComponent(proposedAabb.Min, axis);
+            ? ResizeGizmoMath.GetAxisComponent(proposedAabb.Max, axis)
+            : ResizeGizmoMath.GetAxisComponent(proposedAabb.Min, axis);
         if (!TryFindBestFaceCoordDelta(proposedAabb, workspace, part, axis, movingCoord, out var snapDelta))
         {
             return false;
@@ -182,8 +182,8 @@ internal static class PartSnap
                 continue;
             }
 
-            var oMin = GetAxisComponent(otherAabb.Min, axis);
-            var oMax = GetAxisComponent(otherAabb.Max, axis);
+            var oMin = ResizeGizmoMath.GetAxisComponent(otherAabb.Min, axis);
+            var oMax = ResizeGizmoMath.GetAxisComponent(otherAabb.Max, axis);
             var oCenter = (oMin + oMax) * 0.5f;
             var oSize = oMax - oMin;
 
@@ -250,8 +250,8 @@ internal static class PartSnap
                 continue;
             }
 
-            var oMin = GetAxisComponent(otherAabb.Min, axis);
-            var oMax = GetAxisComponent(otherAabb.Max, axis);
+            var oMin = ResizeGizmoMath.GetAxisComponent(otherAabb.Min, axis);
+            var oMax = ResizeGizmoMath.GetAxisComponent(otherAabb.Max, axis);
             var oCenter = (oMin + oMax) * 0.5f;
 
             ConsiderCenterTarget(oMin, movingCoord, ref bestDelta, ref bestAbs, ref found);
@@ -292,10 +292,10 @@ internal static class PartSnap
                 continue;
             }
 
-            var aMin = GetAxisComponent(a.Min, other);
-            var aMax = GetAxisComponent(a.Max, other);
-            var bMin = GetAxisComponent(b.Min, other);
-            var bMax = GetAxisComponent(b.Max, other);
+            var aMin = ResizeGizmoMath.GetAxisComponent(a.Min, other);
+            var aMax = ResizeGizmoMath.GetAxisComponent(a.Max, other);
+            var bMin = ResizeGizmoMath.GetAxisComponent(b.Min, other);
+            var bMax = ResizeGizmoMath.GetAxisComponent(b.Max, other);
 
             if (aMin - margin > bMax || aMax + margin < bMin)
             {
@@ -316,8 +316,8 @@ internal static class PartSnap
         movingIsMax = false;
         movingCoord = 0f;
 
-        var deltaMax = global::System.Math.Abs(GetAxisComponent(proposedAabb.Max, axis) - GetAxisComponent(startAabb.Max, axis));
-        var deltaMin = global::System.Math.Abs(GetAxisComponent(proposedAabb.Min, axis) - GetAxisComponent(startAabb.Min, axis));
+        var deltaMax = global::System.Math.Abs(ResizeGizmoMath.GetAxisComponent(proposedAabb.Max, axis) - ResizeGizmoMath.GetAxisComponent(startAabb.Max, axis));
+        var deltaMin = global::System.Math.Abs(ResizeGizmoMath.GetAxisComponent(proposedAabb.Min, axis) - ResizeGizmoMath.GetAxisComponent(startAabb.Min, axis));
 
         if (deltaMax < 1e-4f && deltaMin < 1e-4f)
         {
@@ -326,8 +326,8 @@ internal static class PartSnap
 
         movingIsMax = deltaMax >= deltaMin;
         movingCoord = movingIsMax
-            ? GetAxisComponent(proposedAabb.Max, axis)
-            : GetAxisComponent(proposedAabb.Min, axis);
+            ? ResizeGizmoMath.GetAxisComponent(proposedAabb.Max, axis)
+            : ResizeGizmoMath.GetAxisComponent(proposedAabb.Min, axis);
         return true;
     }
 
@@ -348,18 +348,10 @@ internal static class PartSnap
         };
 
     private static float GetCenter(WorldAabb aabb, int axis) =>
-        (GetAxisComponent(aabb.Min, axis) + GetAxisComponent(aabb.Max, axis)) * 0.5f;
+        (ResizeGizmoMath.GetAxisComponent(aabb.Min, axis) + ResizeGizmoMath.GetAxisComponent(aabb.Max, axis)) * 0.5f;
 
     private static float GetSize(WorldAabb aabb, int axis) =>
-        GetAxisComponent(aabb.Max, axis) - GetAxisComponent(aabb.Min, axis);
-
-    private static float GetAxisComponent(Vector3 value, int axis) =>
-        axis switch
-        {
-            0 => value.X,
-            1 => value.Y,
-            _ => value.Z
-        };
+        ResizeGizmoMath.GetAxisComponent(aabb.Max, axis) - ResizeGizmoMath.GetAxisComponent(aabb.Min, axis);
 }
 
 internal static class ResizeGizmoMath
@@ -433,7 +425,7 @@ internal static class ResizeGizmoMath
             _ => Vector3.Zero
         };
 
-    private static Vector3 RotateOffset(Vector3 rotationDegrees, Vector3 localOffset)
+    public static Vector3 RotateOffset(Vector3 rotationDegrees, Vector3 localOffset)
     {
         var rotation = Matrix4.CreateRotationEuler(rotationDegrees);
         return new Vector3(
@@ -442,7 +434,7 @@ internal static class ResizeGizmoMath
             rotation.M31 * localOffset.X + rotation.M32 * localOffset.Y + rotation.M33 * localOffset.Z);
     }
 
-    private static int GetAxisIndex(ResizeHandle handle) =>
+    public static int GetAxisIndex(ResizeHandle handle) =>
         handle switch
         {
             ResizeHandle.PositiveX or ResizeHandle.NegativeX => 0,
@@ -450,7 +442,7 @@ internal static class ResizeGizmoMath
             _ => 2
         };
 
-    private static float GetAxisComponent(Vector3 value, int axisIndex) =>
+    public static float GetAxisComponent(Vector3 value, int axisIndex) =>
         axisIndex switch
         {
             0 => value.X,

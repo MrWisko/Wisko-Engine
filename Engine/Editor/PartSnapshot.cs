@@ -16,6 +16,10 @@ public readonly struct PartSnapshot
     public bool GravityEnabled { get; init; }
     public bool CanCollide { get; init; }
     public bool IsTrigger { get; init; }
+    public ColliderShape Collider { get; init; }
+    public bool CanTouch { get; init; }
+    public bool CanQuery { get; init; }
+    public bool ContinuousCollision { get; init; }
     public float Friction { get; init; }
     public float? MassOverride { get; init; }
     public ShapeType ShapeType { get; init; }
@@ -33,6 +37,18 @@ public readonly struct PartSnapshot
 
     public Graphics.PartLight? Light { get; init; }
 
+    public PartSound? Sound { get; init; }
+
+    public PartSprite? Sprite { get; init; }
+
+    public IReadOnlyList<PartDecal>? Decals { get; init; }
+
+    public PartReflectionProbe? ReflectionProbe { get; init; }
+
+    public PartParticles? Particles { get; init; }
+
+    public IReadOnlyList<Graphics.MaterialLink>? MaterialLinks { get; init; }
+
     public static PartSnapshot FromPart(Part part) =>
         new()
         {
@@ -46,6 +62,10 @@ public readonly struct PartSnapshot
             GravityEnabled = part.GravityEnabled,
             CanCollide = part.CanCollide,
             IsTrigger = part.IsTrigger,
+            Collider = part.Collider,
+            CanTouch = part.CanTouch,
+            CanQuery = part.CanQuery,
+            ContinuousCollision = part.ContinuousCollision,
             Friction = part.Friction,
             MassOverride = part.MassOverride,
             ShapeType = part.ShapeType,
@@ -53,7 +73,13 @@ public readonly struct PartSnapshot
             Animation = part.Animation,
             Material = part.Material,
             ModelMaterials = part.ModelMaterials,
-            Light = part.Light
+            Light = part.Light,
+            Sound = part.Sound,
+            Sprite = part.Sprite,
+            Decals = part.Decals,
+            ReflectionProbe = part.ReflectionProbe,
+            Particles = part.Particles,
+            MaterialLinks = part.MaterialLinks
         };
 
     public Part CreatePart()
@@ -70,10 +96,19 @@ public readonly struct PartSnapshot
         part.Material = Material;
         part.ModelMaterials = ModelMaterials;
         part.Light = Light;
+        part.Sound = Sound;
+        part.Sprite = Sprite;
+        part.Decals = Decals;
+        part.ReflectionProbe = ReflectionProbe;
+        part.Particles = Particles;
+        part.MaterialLinks = MaterialLinks;
     }
 
     public bool SameGraphics(PartSnapshot other) =>
-        Equals(Material, other.Material) && Graphics.MaterialOverrideSet.Same(ModelMaterials, other.ModelMaterials) && Equals(Light, other.Light);
+        Equals(Material, other.Material) && Graphics.MaterialOverrideSet.Same(ModelMaterials, other.ModelMaterials) && Equals(Light, other.Light)
+        && Equals(Sound, other.Sound) && Equals(Sprite, other.Sprite)
+        && (Decals ?? []).SequenceEqual(other.Decals ?? []) && Equals(ReflectionProbe, other.ReflectionProbe)
+        && Equals(Particles, other.Particles) && (MaterialLinks ?? []).SequenceEqual(other.MaterialLinks ?? []);
 
     public void ApplyTransform(Part part)
     {
@@ -104,12 +139,17 @@ public readonly struct PartSnapshot
         part.GravityEnabled = GravityEnabled;
         part.CanCollide = CanCollide;
         part.IsTrigger = IsTrigger;
+        part.Collider = Collider;
+        part.CanTouch = CanTouch;
+        part.CanQuery = CanQuery;
+        part.ContinuousCollision = ContinuousCollision;
         part.Friction = Friction;
         part.MassOverride = MassOverride;
     }
 
     public bool SamePhysics(PartSnapshot other) =>
         GravityEnabled == other.GravityEnabled && CanCollide == other.CanCollide && IsTrigger == other.IsTrigger && Friction.Equals(other.Friction)
+        && Collider == other.Collider && CanTouch == other.CanTouch && CanQuery == other.CanQuery && ContinuousCollision == other.ContinuousCollision
         && Nullable.Equals(MassOverride, other.MassOverride);
 
     public void ApplyScripts(Part part)

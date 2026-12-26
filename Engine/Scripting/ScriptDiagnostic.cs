@@ -55,7 +55,10 @@ public enum ScriptPhase
     ChatMessage,
 
     /// <summary>A Chat.SetFilter filter (shown as "Chat.SetFilter").</summary>
-    ChatFilter
+    ChatFilter,
+
+    /// <summary>A function given to the generated API (an event connection, a tween's completion; shown as "callback").</summary>
+    ApiCallback
 }
 
 public enum ScriptDiagnosticKind
@@ -93,6 +96,7 @@ public sealed record ScriptDiagnostic(string ScriptName, ScriptPhase Phase, Scri
         ScriptPhase.TextBoxCallback => "TextBox callback",
         ScriptPhase.ChatMessage => "Chat.OnMessage",
         ScriptPhase.ChatFilter => "Chat.SetFilter",
+        ScriptPhase.ApiCallback => "callback",
         _ => phase.ToString()
     };
 

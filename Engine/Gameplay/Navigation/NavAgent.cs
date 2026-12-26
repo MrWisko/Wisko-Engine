@@ -156,7 +156,7 @@ public sealed class NavAgent
     /// <summary>
     /// One frame: <paramref name="position"/> is where the object is (its feet), <paramref name="targetPosition"/> where
     /// the followed object is (when following), <paramref name="neighbours"/> the other agents' positions and radii, and
-    /// <paramref name="blockedAhead"/> says whether something unanchored is in the way at a horizontal direction.
+    /// <paramref name="obstacles"/> says whether something unanchored is in the way in a horizontal direction.
     /// </summary>
     public NavAgentStep Step(NavGrid grid, Vector3 position, Vector3? targetPosition, double seconds, IReadOnlyList<(Vector3 Position, float Radius)> neighbours,
         INavObstacleProbe obstacles)

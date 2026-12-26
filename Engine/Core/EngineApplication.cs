@@ -12,7 +12,7 @@ using OpenTK.Windowing.Common.Input;
 
 namespace Wisko.Engine.Core;
 
-public sealed class EngineApplication : IDisposable
+public sealed class EngineApplication : IWindowApplication, IDisposable
 {
     private const float ErrorToastSeconds = 4f;
 
@@ -22,10 +22,19 @@ public sealed class EngineApplication : IDisposable
     private readonly IGameModule _game;
     private readonly Workspace _workspace = new();
     private readonly EditorSelection _selection = new();
-    private readonly ProjectStore _projects;
     private readonly ProjectHubRenderer _hub = new();
     private readonly TextPrompt _namePrompt = new();
     private readonly ProjectHubController _hubController;
+
+    // The workspace's projects folder: it changes when the developer changes the workspace in the Hub.
+    private ProjectStore _projects => _hubController.Store;
+
+    // Project ▸ Workspace Settings…: the Hub opens on its Workspace page after the leave question.
+    private bool _workspacePageAfterLeave;
+
+    // Project ▸ Back Up Project, made in the background (one at a time).
+    private Task<(Workspaces.BackupInfo? Backup, string? Error)>? _editorBackup;
+    private string? _editorBackupName;
 
     // Model assets of the current project (CPU side; the renderer keeps the GPU meshes per asset).
     private readonly ModelAssetCache _modelAssets = new();
@@ -34,6 +43,9 @@ public sealed class EngineApplication : IDisposable
     // kept aside: then it is never overwritten this session.
     private GuiDocument _gui = new();
     private bool _guiSaveAllowed = true;
+    // False when the project's Atmosphere.json / Graphics.json could not be read nor kept aside: saving leaves it as it is.
+    private bool _atmosphereSaveAllowed = true;
+    private bool _graphicsSaveAllowed = true;
     private AppScreen _screen = AppScreen.Hub;
 
     // Null while in the editor means the session is unnamed and lives only in memory.
@@ -64,18 +76,19 @@ public sealed class EngineApplication : IDisposable
         }
 
         _game = game;
-        _projects = new ProjectStore(settings.ProjectsRootPath);
         _input = new InputManager();
 
-        // History lives beside the projects folder (it outlives the projects it records), unless the host says where.
-        var historyPath = settings.HistoryPath
-            ?? Path.Combine(Path.GetDirectoryName(_projects.RootPath) ?? _projects.RootPath, ".wisko-history");
-        _hubController = new ProjectHubController(_projects, new ProjectHistory(historyPath), _hub, _input)
+        // The workspace: a --projects folder, this session's --workspace, or the one chosen on this
+        // computer; with none chosen yet the Hub asks first. History lives in the workspace (it outlives the projects it
+        // records), unless the host says where.
+        _hubController = new ProjectHubController(_hub, _input, new HubStartup(settings.ProjectsRootPath, settings.WorkspaceRootPath,
+            settings.SuggestedWorkspacePath, settings.WorkspacePreferencesPath, settings.HistoryPath,
+            settings.BuiltInTemplatesPath ?? Workspaces.ProjectTemplates.BuiltInFolder()))
         {
             IsProjectInUse = project => _screen == AppScreen.Editor && _currentProject?.Id == project.Id,
             ProjectDeleted = ForgetDeletedProject
         };
-        _renderer = new Renderer(settings.Width, settings.Height, settings.RenderBackend);
+        _renderer = new Renderer(settings.Width, settings.Height, settings.RenderBackend) { UniversalOnMetal = settings.UniversalOnMetal };
         _hub.TemplatePreviewNote = () => _renderer.Capabilities.TemplatePreviewNote;
 
         // The person's editor preferences belong to this computer, not to any project: %LOCALAPPDATA%\Wisko (macOS:
@@ -83,6 +96,7 @@ public sealed class EngineApplication : IDisposable
         _editorPreferencesPath = settings.EditorPreferencesPath ?? Path.Combine(Graphics.EditorGraphicsPreferences.DefaultFolder(),
             Graphics.EditorGraphicsPreferences.FileName);
         _renderer.EditorGraphics = Graphics.EditorGraphicsPreferences.Load(_editorPreferencesPath);
+        _renderer.UniversalHealthPath = Path.Combine(Path.GetDirectoryName(_editorPreferencesPath) ?? ".", Rendering.Universal.UniversalHealth.FileName);
         _renderer.EditorGraphicsChanged = preferences =>
         {
             if (!preferences.TrySave(_editorPreferencesPath, out var error))
@@ -98,6 +112,8 @@ public sealed class EngineApplication : IDisposable
         Console.WriteLine($"[Scripts] Lua memory limit: {scriptPreferences.MemoryLimitBytes >> 20} MB per Play session");
         _window = EngineWindow.Create(settings, _input, _renderer, this);
         _renderer.CursorLockChanged = locked => _window.SetGameCursorLocked(locked);
+        _renderer.CursorVisibilityChanged = visible => _window.GameCursorHidden = visible == false;
+        _renderer.FullscreenRequested = on => _window.SetPlayFullscreen(on, _renderer.EditorGraphics);
     }
 
     private enum AppScreen
@@ -123,14 +139,38 @@ public sealed class EngineApplication : IDisposable
     private enum PromptPurpose
     {
         ProjectName,
-        ScriptName
+        ScriptName,
+        SpriteText,
+
+        /// <summary>A value typed for the Export Game window (its function applies it or says what is wrong).</summary>
+        ExportText
     }
+
+    // The Export Game window's value being typed: applies it, or returns what is wrong (the prompt stays open).
+    private Func<string, string?>? _exportTextApply;
 
     public void Run()
     {
         _isRunning = true;
         _window.Run();
     }
+
+    // The editor takes Escape (menus, drags, Play) before anything else reads the keys.
+    bool IWindowApplication.InterceptsEscape => true;
+
+    void IWindowApplication.Initialize() => Initialize();
+
+    void IWindowApplication.Update(float deltaTime) => Update(deltaTime);
+
+    void IWindowApplication.Render() => Render();
+
+    bool IWindowApplication.TryConsumeEscape() => TryConsumeEscape();
+
+    bool IWindowApplication.ShouldBeginRightMouseLook(float mouseX, float mouseY) => ShouldBeginRightMouseLook(mouseX, mouseY);
+
+    bool IWindowApplication.RequestClose() => RequestClose();
+
+    void IWindowApplication.Shutdown() => Shutdown();
 
     internal void Initialize()
     {
@@ -149,18 +189,49 @@ public sealed class EngineApplication : IDisposable
         _renderer.SaveRequested = HandleSaveRequested;
         _renderer.LeaveRequested = RequestReturnToHub;
         _renderer.DeleteProjectRequested = RequestDeleteCurrentProject;
+        _renderer.WorkspaceQuery = () => _hubController.Workspace;
+        _renderer.LibraryModelRequested = path =>
+        {
+            if (_currentProject is null)
+            {
+                _renderer.ShowToast("Save the project first: models are copied into it.");
+                return;
+            }
+
+            ImportModelFile(path);
+        };
+        _renderer.BackUpRequested = RequestEditorBackup;
+        _renderer.WorkspaceSettingsRequested = () => ReturnToHub(workspacePage: true);
         _renderer.ImportRequested = HandleImportRequested;
         _renderer.TextureRequested = PickTexture;
+        _renderer.SoundRequested = PickSound;
+        _renderer.SpriteTextRequested = current =>
+        {
+            _promptPurpose = PromptPurpose.SpriteText;
+            _namePrompt.Open(new TextPromptOptions("Sprite text", "Shown in the world (\n starts a new line; empty: the image)", "Set",
+                Wisko.Engine.World.PartSprite.MaxTextLength, current.Length > 0 ? current : "e.g. Shop"));
+        };
         _renderer.NewScriptRequested = HandleNewScriptRequested;
+        _renderer.ExportTextRequested = (options, apply) =>
+        {
+            _promptPurpose = PromptPurpose.ExportText;
+            _exportTextApply = apply;
+            _namePrompt.Open(options);
+        };
+        _renderer.ExportFileRequested = PickExportFile;
+        _renderer.ExportFolderRequested = PickExportFolder;
+        _renderer.UnsavedChangesQuery = () => HasUnsavedChanges || _renderer.HasDirtyScripts;
         _renderer.AttachScriptRequested = HandleAttachScriptRequested;
         _renderer.SetClipboard(new WindowClipboard(_window));
         var ui = _renderer.UiBackend;
         _hub.Initialize(ui);
         _namePrompt.Initialize(ui);
-        Console.WriteLine($"[ProjectHub] Projects root: {_projects.RootPath}");
+        if (_hubController.HasWorkspace)
+        {
+            Console.WriteLine($"[ProjectHub] Projects root: {_projects.RootPath}");
+        }
 
-        // What an interrupted Delete Project left behind (already out of the library) goes now.
-        _projects.PurgeDeletedProjects();
+        // What an interrupted Delete Project or copy left behind went when the workspace was opened (the hub's controller).
         ShowHub();
         _game.OnInitialize();
 
@@ -184,6 +255,7 @@ public sealed class EngineApplication : IDisposable
         Time.TotalTime += deltaTime;
 
         _input.BeginFrame(_window);
+        PollEditorBackup();
         if (_screen == AppScreen.Hub)
         {
             UpdateHub();
@@ -206,6 +278,7 @@ public sealed class EngineApplication : IDisposable
         {
             _renderer.BeginScreenUiFrame();
             _hub.Render(_renderer.LogicalWidth, _renderer.LogicalHeight, _renderer.UiDpiScale);
+            _renderer.PublishIdleStatistics();
         }
         else
         {
@@ -263,6 +336,28 @@ public sealed class EngineApplication : IDisposable
             return false;
         }
 
+        // An export running: quitting cancels it (its unfinished files go; the earlier export stays), so ask first.
+        if (_renderer.ExportRunning && !_renderer.IsConfirmOpen)
+        {
+            _renderer.Ask(new ConfirmRequest("Cancel the export and quit?",
+                "The game is still being exported. Quitting cancels the export; the export folder stays as it was before it started.",
+                ["Cancel Export and Quit", "Keep Exporting"], choice =>
+                {
+                    if (choice != 0)
+                    {
+                        return;
+                    }
+
+                    _renderer.CancelExportAndWait();
+                    if (TryLeaveEditor(LeaveAction.Quit))
+                    {
+                        _closeApproved = true;
+                        _window.Close();
+                    }
+                }));
+            return false;
+        }
+
         return TryLeaveEditor(LeaveAction.Quit);
     }
 
@@ -270,12 +365,102 @@ public sealed class EngineApplication : IDisposable
     /// Project menu Leave to Hub: straight to the Hub when nothing changed; otherwise Save | Don't Save | Cancel
     /// (see <see cref="TryLeaveEditor"/>).
     /// </summary>
-    internal void RequestReturnToHub()
+    internal void RequestReturnToHub() => ReturnToHub(workspacePage: false);
+
+    private void ReturnToHub(bool workspacePage)
     {
+        _workspacePageAfterLeave = workspacePage;
         if (_screen == AppScreen.Editor && TryLeaveEditor(LeaveAction.ToHub))
         {
             CaptureThumbnail();
             ShowHub();
+        }
+    }
+
+    // Project ▸ Back Up Project: a checked backup of the project as saved. With unsaved changes it asks first.
+    private void RequestEditorBackup()
+    {
+        if (_currentProject is not { } project || _hubController.Workspace is not { } workspace)
+        {
+            return;
+        }
+
+        if (_editorBackup is not null)
+        {
+            _renderer.ShowToast("A backup is being made already.");
+            return;
+        }
+
+        if (!workspace.IsAvailable)
+        {
+            _renderer.ShowToast("The workspace folder isn't available now: the backup can't be made.", ErrorToastSeconds);
+            return;
+        }
+
+        if (!HasUnsavedChanges && !_renderer.HasDirtyScripts)
+        {
+            StartEditorBackup(project, workspace.BackupsPath);
+            return;
+        }
+
+        _renderer.Ask(new ConfirmRequest("Back up the project?",
+            "A backup holds the project as it was last saved. Save first to include your latest changes.",
+            ["Save and Back Up", "Back Up Last Save", "Cancel"], choice =>
+            {
+                if (choice == 0)
+                {
+                    HandleSaveRequested();
+                    if (HasUnsavedChanges || _renderer.HasDirtyScripts)
+                    {
+                        _renderer.ShowToast("The project wasn't saved, so no backup was made.", ErrorToastSeconds);
+                        return;
+                    }
+                }
+
+                if (choice is 0 or 1 && _currentProject is { } current)
+                {
+                    StartEditorBackup(current, workspace.BackupsPath);
+                }
+            }, DefaultButton: 0, Width: 520f));
+    }
+
+    private void StartEditorBackup(ProjectInfo project, string backupsFolder)
+    {
+        _editorBackupName = project.Name;
+        Console.WriteLine($"[Backup] Backing up \"{project.Name}\"…");
+        _renderer.ShowToast($"Backing up {project.Name}…");
+        _editorBackup = Task.Run(() =>
+        {
+            var backup = Workspaces.ProjectBackups.TryCreate(project, backupsFolder, Workspaces.BackupReason.Manual, out var error);
+            return (backup, error);
+        });
+    }
+
+    private void PollEditorBackup()
+    {
+        if (_editorBackup is not { IsCompleted: true } task)
+        {
+            return;
+        }
+
+        _editorBackup = null;
+        try
+        {
+            var (backup, error) = task.GetAwaiter().GetResult();
+            if (backup is null)
+            {
+                Console.WriteLine($"[Backup] Failed: {error}");
+                _renderer.ShowToast($"Backup not made: {error}", ErrorToastSeconds);
+                return;
+            }
+
+            Console.WriteLine($"[Backup] {backup.Path} ({backup.FileBytes} bytes, checked)");
+            _renderer.ShowToast($"Backed up {_editorBackupName}: {backup.FileName} ({Workspaces.WorkspaceLocation.FormatBytes(backup.FileBytes)}).", 5f);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Backup] Failed: {ex}");
+            _renderer.ShowToast("Backup not made (see the log).", ErrorToastSeconds);
         }
     }
 
@@ -291,6 +476,13 @@ public sealed class EngineApplication : IDisposable
             return;
         }
 
+        // The project being exported stays until the export ends (or is cancelled).
+        if (_renderer.ExportRunningFor(project.FolderPath))
+        {
+            _renderer.ShowToast("This project is being exported: cancel the export (Project ▸ Export Game…) before deleting it.", ErrorToastSeconds);
+            return;
+        }
+
         _renderer.ConfirmDeleteProject(project.Name, () => DeleteCurrentProject(project));
     }
 
@@ -299,6 +491,7 @@ public sealed class EngineApplication : IDisposable
     // script tab can reach its folder afterwards), then the Hub's one deletion path runs.
     private void DeleteCurrentProject(ProjectInfo project)
     {
+        _workspacePageAfterLeave = false;
         if (_screen != AppScreen.Editor || _currentProject?.Id != project.Id)
         {
             return;
@@ -324,6 +517,8 @@ public sealed class EngineApplication : IDisposable
         _renderer.ProjectRoot = null; // closes every script tab; unsaved script edits are discarded with the project
         _gui = new GuiDocument();
         _guiSaveAllowed = true;
+        _atmosphereSaveAllowed = true;
+        _graphicsSaveAllowed = true;
         _renderer.LoadGui(_gui);
 
         // The Hub first (it clears the status line), then the deletion, whose failure is shown there: the project
@@ -367,11 +562,13 @@ public sealed class EngineApplication : IDisposable
         // A UI value still being typed is kept, as clicking away would keep it.
         _renderer.FinishGuiEdits();
 
-        // Leaving abandons an unfinished New Script (nothing has been created yet) and carries on.
-        if (_namePrompt.IsOpen && _promptPurpose == PromptPurpose.ScriptName)
+        // Leaving abandons an unfinished New Script (nothing has been created yet) or Export Game value, and carries on.
+        if (_namePrompt.IsOpen && _promptPurpose is PromptPurpose.ScriptName or PromptPurpose.ExportText)
         {
             CancelNamePrompt();
         }
+
+        _renderer.CloseExportWindow();
 
         // A question is already on screen (e.g. unsaved scripts): answer that first.
         if (_renderer.IsConfirmOpen)
@@ -418,7 +615,7 @@ public sealed class EngineApplication : IDisposable
 
     private string CurrentState() =>
         SceneFile.ToJson(_workspace) + "\n" + GuiFile.ToJson(_gui) + "\n" + AtmosphereFile.ToJson(_renderer.Atmosphere)
-        + "\n" + Graphics.GraphicsFile.ToJson(_renderer.Graphics);
+        + "\n" + Graphics.GraphicsFile.ToJson(_renderer.Graphics) + "\n" + _renderer.SharedAssetsState();
 
     private readonly string _editorPreferencesPath;
 
@@ -521,6 +718,11 @@ public sealed class EngineApplication : IDisposable
         _renderer.ReleaseProjectGraphics();
         _screen = AppScreen.Hub;
         _hubController.Show();
+        if (_workspacePageAfterLeave)
+        {
+            _workspacePageAfterLeave = false;
+            _hubController.ShowWorkspacePage();
+        }
     }
 
     private void UpdateHub()
@@ -557,10 +759,14 @@ public sealed class EngineApplication : IDisposable
         _sessionTemplate = template;
         _gui = new GuiDocument();
         _guiSaveAllowed = true;
+        _atmosphereSaveAllowed = true;
+        _graphicsSaveAllowed = true;
         _renderer.LoadGui(_gui);
         _renderer.LoadAtmosphere(AtmosphereSettings.Default);
+        _renderer.ProjectId = null;
         _renderer.LoadGraphics(Graphics.GraphicsSettings.Default); // a new world starts on the Universal renderer
         _renderer.ReplaceWorkspace(BuildTemplateParts(template), resetCamera: true);
+        _renderer.LoadSharedAssets(null);
         _screen = AppScreen.Editor;
         MarkSaved(); // the template as it began: leaving it untouched asks nothing and keeps nothing
         Console.WriteLine($"[Project] New unnamed {template.DisplayName()} world (in memory, {_workspace.Parts.Count} parts)");
@@ -639,6 +845,23 @@ public sealed class EngineApplication : IDisposable
             return;
         }
 
+        // Entries the scene could not read are left out of the next save: the file as it was is kept next to it first.
+        // If even that fails, the project is not opened, so that saving cannot remove them.
+        string? sceneKept = null;
+        if (scene.Skipped > 0)
+        {
+            sceneKept = GuiFile.PreserveAside(project.ScenePath, move: false);
+            if (sceneKept is null)
+            {
+                var message = $"{scene.Skipped} part(s) of its scene can't be read, and the scene could not be kept aside";
+                Console.WriteLine($"[Project] Could not open \"{project.Name}\": {message}");
+                _hub.ShowStatus($"Couldn't open \"{project.Name}\": {message}");
+                return;
+            }
+
+            Console.WriteLine($"[Project] \"{project.Name}\": {scene.Skipped} part(s) of {project.ScenePath} could not be read and will not be saved; the file as it was is kept as {Path.GetFileName(sceneKept)}");
+        }
+
         if (!_projects.TryMarkOpened(project, out var metadataError))
         {
             Console.WriteLine($"[Project] Could not update last-opened time for \"{project.Name}\": {metadataError}");
@@ -647,17 +870,26 @@ public sealed class EngineApplication : IDisposable
         _hubController.NoteProjectActive(project);
 
         // A project from before Atmosphere has no Atmosphere.json: it opens with the defaults (written on its next save).
+        // An unreadable Atmosphere.json or Graphics.json (cut short, held by another program) opens with the defaults;
+        // the next save must not write them over the developer's file, so it is kept aside first, like UI.json. When
+        // that fails too, the file is not saved this session.
         var atmosphere = AtmosphereFile.Load(project.AtmospherePath, out var atmosphereStatus, out var atmosphereProblem);
+        string? atmosphereKept = null;
         if (atmosphereStatus == AtmosphereLoadStatus.Invalid)
         {
-            Console.WriteLine($"[Atmosphere] Could not read {project.AtmospherePath}: {atmosphereProblem}; using the defaults");
+            atmosphereKept = KeepUnreadable(project.AtmospherePath);
+            Console.WriteLine($"[Atmosphere] Could not read {project.AtmospherePath}: {atmosphereProblem}; using the defaults"
+                + (atmosphereKept is null ? "; it could not be kept aside, so it will not be saved this session" : $"; kept as {Path.GetFileName(atmosphereKept)}"));
         }
 
         // A project without Graphics.json is an older one and keeps the Classic renderer.
         var graphics = Graphics.GraphicsFile.Load(project.GraphicsPath, out var graphicsStatus, out var graphicsProblem);
+        string? graphicsKept = null;
         if (graphicsStatus == Graphics.GraphicsLoadStatus.Invalid)
         {
-            Console.WriteLine($"[Graphics] Could not read {project.GraphicsPath}: {graphicsProblem}; using the Classic renderer");
+            graphicsKept = KeepUnreadable(project.GraphicsPath);
+            Console.WriteLine($"[Graphics] Could not read {project.GraphicsPath}: {graphicsProblem}; using the Classic renderer"
+                + (graphicsKept is null ? "; it could not be kept aside, so it will not be saved this session" : $"; kept as {Path.GetFileName(graphicsKept)}"));
         }
 
         // A project without UI.json opens with an empty Canvas; an unreadable one is kept aside, never overwritten.
@@ -667,11 +899,16 @@ public sealed class EngineApplication : IDisposable
         _sessionTemplate = project.WorldTemplate;
         _gui = gui;
         _guiSaveAllowed = guiReport.SafeToSave;
+        _atmosphereSaveAllowed = atmosphereStatus != AtmosphereLoadStatus.Invalid || atmosphereKept is not null;
+        _graphicsSaveAllowed = graphicsStatus != Graphics.GraphicsLoadStatus.Invalid || graphicsKept is not null;
         _renderer.LoadGui(gui);
         _renderer.ProjectRoot = project.FolderPath;
         _renderer.LoadAtmosphere(atmosphere);
+        _renderer.ProjectId = project.Id;
+        ApplyGameIdentity(project);
         _renderer.LoadGraphics(graphics);
         _renderer.ReplaceWorkspace(scene.Parts, resetCamera: true, scene.RemovedEnvironment);
+        _renderer.LoadSharedAssets(project.FolderPath);
         _screen = AppScreen.Editor;
         MarkSaved();
         Console.WriteLine($"[Project] Opened \"{project.Name}\" ({scene.Parts.Count} parts, Atmosphere {atmosphereStatus}, UI {guiReport.Status}: {gui.Count} elements, Graphics {graphicsStatus}: {graphics.Renderer}"
@@ -685,7 +922,21 @@ public sealed class EngineApplication : IDisposable
         }
         if (atmosphereStatus == AtmosphereLoadStatus.Invalid)
         {
-            _renderer.ShowToast("Atmosphere settings couldn't be read: using the defaults", ErrorToastSeconds);
+            _renderer.ShowToast(atmosphereKept is null
+                ? "Atmosphere settings couldn't be read: using the defaults, and Atmosphere.json won't be overwritten"
+                : $"Atmosphere settings couldn't be read: using the defaults (kept as {Path.GetFileName(atmosphereKept)})", ErrorToastSeconds);
+        }
+        if (graphicsStatus == Graphics.GraphicsLoadStatus.Invalid)
+        {
+            _renderer.ShowToast(graphicsKept is null
+                ? "Graphics settings couldn't be read: using the Classic renderer, and Graphics.json won't be overwritten"
+                : $"Graphics settings couldn't be read: using the Classic renderer (kept as {Path.GetFileName(graphicsKept)})", ErrorToastSeconds);
+        }
+        if (sceneKept is not null)
+        {
+            _renderer.ShowToast(scene.Skipped == 1
+                ? $"1 part couldn't be read and won't be saved: the scene as it was is kept as {Path.GetFileName(sceneKept)}"
+                : $"{scene.Skipped} parts couldn't be read and won't be saved: the scene as it was is kept as {Path.GetFileName(sceneKept)}", ErrorToastSeconds);
         }
         if (unavailableModels > 0)
         {
@@ -724,6 +975,13 @@ public sealed class EngineApplication : IDisposable
         _pendingLeave = LeaveAction.None;
         _promptPurpose = PromptPurpose.ProjectName;
         _pendingScriptTarget = null;
+        _exportTextApply = null;
+        if (purpose == PromptPurpose.ExportText)
+        {
+            _pendingLeave = cancelled;
+            return;
+        }
+
         if (purpose == PromptPurpose.ScriptName)
         {
             Console.WriteLine("[Scripts] New script cancelled");
@@ -760,6 +1018,34 @@ public sealed class EngineApplication : IDisposable
             return;
         }
 
+        if (_promptPurpose == PromptPurpose.ExportText)
+        {
+            if (_exportTextApply?.Invoke(_namePrompt.Text) is { } exportError)
+            {
+                _namePrompt.SetError(exportError);
+                return;
+            }
+
+            _namePrompt.Close();
+            _exportTextApply = null;
+            _promptPurpose = PromptPurpose.ProjectName;
+            return;
+        }
+
+        if (_promptPurpose == PromptPurpose.SpriteText)
+        {
+            _renderer.ApplySpriteText(_namePrompt.Text);
+            _namePrompt.Close();
+            _promptPurpose = PromptPurpose.ProjectName;
+            return;
+        }
+
+        if (_hubController.Workspace is not { IsAvailable: true })
+        {
+            _namePrompt.SetError("The workspace folder isn't available now (its drive may be disconnected). Reconnect it, then save again.");
+            return;
+        }
+
         if (!_projects.TryCreateProject(_namePrompt.Text, _sessionTemplate, _workspace, out var project, out var error))
         {
             _namePrompt.SetError(error);
@@ -770,6 +1056,7 @@ public sealed class EngineApplication : IDisposable
         _hubController.NoteProjectActive(project);
         _modelAssets.SetProject(project.FolderPath);
         _renderer.ProjectRoot = project.FolderPath;
+        ApplyGameIdentity(project);
         // The new project's Atmosphere, UI and graphics settings join its scene, saved together like any later save.
         var allSaved = true;
         if (!TrySaveCurrentProject(out var settingsError))
@@ -842,6 +1129,91 @@ public sealed class EngineApplication : IDisposable
         PickAndImportModel();
     }
 
+    // What Game.Name and Game.Version say in Play: the export settings' (what the exported game will say), else the
+    // project's name and 1.0.0.
+    private void ApplyGameIdentity(ProjectInfo project)
+    {
+        var settings = Wisko.Engine.Export.ExportSettings.Load(project.FolderPath, project.Name, project.Id, out _, out _);
+        _renderer.SetGameIdentity(settings?.Name ?? project.Name, settings?.Version ?? "1.0.0");
+    }
+
+    // Export Game window: an icon, splash image or licence file, brought into the project when it is outside it.
+    private string? PickExportFile(Wisko.Engine.UI.ExportFileKind kind)
+    {
+        if (_currentProject is null)
+        {
+            return null;
+        }
+
+        var filter = kind == Wisko.Engine.UI.ExportFileKind.License
+            ? new FileTypeFilter("Text (TXT, MD)", ["txt", "md"])
+            : new FileTypeFilter("PNG images", ["png"]);
+        FilePickResult result;
+        string? path;
+        string? pickError;
+        _fileDialogOpen = true;
+        try
+        {
+            result = NativeFilePicker.TryPickFile([filter], Path.Combine(_currentProject.FolderPath, "Assets"), out path, out pickError);
+        }
+        finally
+        {
+            _fileDialogOpen = false;
+        }
+
+        if (result == FilePickResult.Cancelled)
+        {
+            return null;
+        }
+
+        if (result != FilePickResult.Picked || path is null)
+        {
+            Console.WriteLine($"[Export] File picker failed: {pickError}");
+            ReportFilePickerFailure();
+            return null;
+        }
+
+        if (!Wisko.Engine.Export.ExportProjectFiles.TryBringIntoProject(_currentProject.FolderPath, path, out var relative, out var error))
+        {
+            Console.WriteLine($"[Export] Not used: {error}");
+            _renderer.ShowToast($"Not used: {error}", ErrorToastSeconds);
+            return null;
+        }
+
+        if (Wisko.Engine.Export.ExportProjectFiles.RelativeInProject(_currentProject.FolderPath, path) is null)
+        {
+            _renderer.ShowToast($"Copied into the project as {relative}");
+        }
+
+        Console.WriteLine($"[Export] {kind}: {relative}");
+        return relative;
+    }
+
+    // Export Game window: the export folder.
+    private string? PickExportFolder(string? current)
+    {
+        FilePickResult result;
+        string? path;
+        string? pickError;
+        _fileDialogOpen = true;
+        try
+        {
+            result = NativeFilePicker.TryPickFolder(current, out path, out pickError);
+        }
+        finally
+        {
+            _fileDialogOpen = false;
+        }
+
+        if (result == FilePickResult.Failed)
+        {
+            Console.WriteLine($"[Export] Folder picker failed: {pickError}");
+            ReportFilePickerFailure();
+        }
+
+        return result == FilePickResult.Picked ? path : null;
+    }
+
     // Materials tab texture: an image picked by the person, brought into the project (Assets/Textures).
     private string? PickTexture()
     {
@@ -885,6 +1257,53 @@ public sealed class EngineApplication : IDisposable
         }
 
         Console.WriteLine($"[Texture] {path} -> {relative}");
+        return relative;
+    }
+
+    // Audio panel ▸ Import: a WAV file picked by the person, copied into the project (Assets/Sounds).
+    private string? PickSound()
+    {
+        if (_currentProject is null)
+        {
+            _renderer.ShowToast("Save the project first: sounds are copied into it.");
+            return null;
+        }
+
+        FilePickResult result;
+        string? path;
+        string? pickError;
+        _fileDialogOpen = true;
+        try
+        {
+            result = NativeFilePicker.TryPickFile([new FileTypeFilter("Sounds (WAV, OGG, MP3)", ["wav", "ogg", "mp3"])],
+                Path.Combine(_currentProject.FolderPath, "Assets"), out path, out pickError);
+        }
+        finally
+        {
+            _fileDialogOpen = false;
+        }
+
+        if (result == FilePickResult.Cancelled)
+        {
+            return null;
+        }
+
+        if (result != FilePickResult.Picked || path is null)
+        {
+            Console.WriteLine($"[Audio] File picker failed: {pickError}");
+            ReportFilePickerFailure();
+            return null;
+        }
+
+        if (!Wisko.Engine.Audio.AudioEngine.TryImport(path, _currentProject.FolderPath, out var relative, out var error))
+        {
+            Console.WriteLine($"[Audio] Not imported: {error}");
+            _renderer.ShowToast($"Sound not imported: {error}", ErrorToastSeconds);
+            return null;
+        }
+
+        Console.WriteLine($"[Audio] Imported {path} -> {relative}");
+        _renderer.ShowToast($"Imported {Path.GetFileName(relative)}");
         return relative;
     }
 
@@ -1179,7 +1598,15 @@ public sealed class EngineApplication : IDisposable
         List<(string Name, byte[] Contents)> files;
         try
         {
-            files = [(ProjectStore.SceneFileName, Utf8(SceneFile.ToJson(_workspace))), (AtmosphereFile.FileName, Utf8(AtmosphereFile.ToJson(_renderer.Atmosphere)))];
+            files = [(ProjectStore.SceneFileName, Utf8(SceneFile.ToJson(_workspace)))];
+            if (_atmosphereSaveAllowed)
+            {
+                files.Add((AtmosphereFile.FileName, Utf8(AtmosphereFile.ToJson(_renderer.Atmosphere))));
+            }
+            else
+            {
+                Console.WriteLine($"[Atmosphere] Not saved: the unreadable {project.AtmospherePath} could not be kept aside, so it is left as it is");
+            }
 
             // An unreadable UI.json that could not be kept aside is left as it is.
             if (_guiSaveAllowed)
@@ -1193,7 +1620,11 @@ public sealed class EngineApplication : IDisposable
 
             // Graphics.json is written once a project has one or its settings differ from the Classic renderer's
             // defaults, so saving an older project that nobody switched adds no file.
-            if (File.Exists(project.GraphicsPath) || _renderer.Graphics != Graphics.GraphicsSettings.LegacyDefault)
+            if (!_graphicsSaveAllowed)
+            {
+                Console.WriteLine($"[Graphics] Not saved: the unreadable {project.GraphicsPath} could not be kept aside, so it is left as it is");
+            }
+            else if (File.Exists(project.GraphicsPath) || _renderer.Graphics != Graphics.GraphicsSettings.LegacyDefault)
             {
                 files.Add((Graphics.GraphicsFile.FileName, Utf8(Graphics.GraphicsFile.ToJson(_renderer.Graphics))));
             }
@@ -1204,10 +1635,19 @@ public sealed class EngineApplication : IDisposable
             return false;
         }
 
+        // Shared materials and particle effects first, so the scene's links find them.
+        if (!_renderer.TrySaveSharedAssets(project.FolderPath, out error))
+        {
+            error = $"a shared asset could not be saved ({error})";
+            return false;
+        }
+
         return ProjectSaveJournal.TrySave(project.FolderPath, files, out error);
 
         static byte[] Utf8(string text) => new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(text);
     }
+
+    private static string? KeepUnreadable(string path) => GuiFile.PreserveAside(path, move: true) ?? GuiFile.PreserveAside(path, move: false);
 }
 
 public sealed class EngineApplicationSettings
@@ -1220,10 +1660,24 @@ public sealed class EngineApplicationSettings
     // host application supplies the icon.
     public WindowIcon? Icon { get; init; }
 
-    // Folder holding one sub-folder per project. Supplied by the host so the Engine stays brand-neutral.
-    public required string ProjectsRootPath { get; init; }
+    // A --projects session (tests, portable use): this folder holds one sub-folder per project, and the folder above it
+    // is the session's workspace (its History, as always). Null: the session uses a workspace.
+    public string? ProjectsRootPath { get; init; }
 
-    // Folder for the Hub's History (history.json and kept previews). Null: ".wisko-history" beside the projects folder.
+    // The workspace for this session only (--workspace <folder>). Null: the workspace chosen on this computer
+    // (WorkspacePreferences), or, when none is chosen yet, the Hub's first-launch page asks.
+    public string? WorkspaceRootPath { get; init; }
+
+    // Offered first on the first-launch page (--suggest-workspace <folder>; the developer install suggests its folder).
+    public string? SuggestedWorkspacePath { get; init; }
+
+    // The file recording this computer's workspace. Null: WorkspacePreferences.DefaultPath() (per computer, never a project).
+    public string? WorkspacePreferencesPath { get; init; }
+
+    // The built-in project templates. Null: the Templates folder beside the editor (ProjectTemplates.BuiltInFolder()).
+    public string? BuiltInTemplatesPath { get; init; }
+
+    // Folder for the Hub's History (history.json and kept previews). Null: the workspace's ".wisko-history".
     public string? HistoryPath { get; init; }
 
     // The editor preferences file. Null: EditorGraphicsPreferences.DefaultFolder() (per computer, never a project).
@@ -1234,4 +1688,22 @@ public sealed class EngineApplicationSettings
 
     /// <summary>bgfx (macOS): the back buffer's multisample count, 0 (off), 2 or 4 (the default; <c>--msaa=</c>).</summary>
     public int BgfxMsaaSamples { get; init; } = 4;
+
+    /// <summary>
+    /// bgfx (macOS): draw Universal projects with the Universal renderer on Metal (development flag
+    /// <c>--universal-metal=on</c> until Universal becomes the default on eligible Macs in M8). Off: Classic, as in 0.1.0.
+    /// </summary>
+    public bool UniversalOnMetal { get; init; }
+
+    /// <summary>Whether the person can resize the window (the editor always can).</summary>
+    public bool Resizable { get; init; } = true;
+
+    /// <summary>
+    /// Present in step with the display (Windows OpenGL: the desktop compositor's pacing, as the editor always has). False:
+    /// frames are presented as soon as they are drawn (an exported game may turn it off).
+    /// </summary>
+    public bool VSync { get; init; } = true;
+
+    /// <summary>At most this many frames per second (0: no cap; an exported game may set one).</summary>
+    public int FrameRateLimit { get; init; }
 }

@@ -30,11 +30,63 @@ internal sealed record DisplayConditions(double CompositorHz, bool Locked, bool 
         $"display conditions: compositor {CompositorHz:F1} Hz, {(Locked ? "locked" : "unlocked")}, {(Remote ? "remote" : "local")} session");
 
     /// <summary>Keeps the display and the computer awake until disposed (this thread's execution state).</summary>
+    /// <summary>
+    /// Keeps the display on while the GUI tests run (a request for this process only, like a video player's; no Windows
+    /// setting changes) and, when the display is already asleep, wakes it the way a user does: one mouse event that
+    /// moves nothing. Long unattended runs used to start after the screen had gone to sleep, so frames were paced at
+    /// about 4 Hz and timing checks failed (Wisko 1.0.0 regression investigation). A locked session is not unlocked:
+    /// the display-conditions check still reports it.
+    /// </summary>
     public static IDisposable KeepAwake()
     {
         SetThreadExecutionState(EsContinuous | EsSystemRequired | EsDisplayRequired);
+        var before = Inspect();
+        if (before.CompositorHz < 20 && !before.Locked && !before.Remote)
+        {
+            var clock = Stopwatch.StartNew();
+            var after = before;
+            while (clock.Elapsed.TotalSeconds < 10 && after.CompositorHz < 20)
+            {
+                NudgeMouse();
+                Thread.Sleep(500);
+                after = Inspect();
+            }
+
+            Console.WriteLine(FormattableString.Invariant(
+                $"[Display] the display was asleep ({before.CompositorHz:F1} Hz); woken with a zero-distance mouse event: now {after.CompositorHz:F1} Hz after {clock.Elapsed.TotalSeconds:F1} s"));
+        }
+
         return new Release();
     }
+
+    // A relative mouse move of 0 by 0: Windows counts it as user input (the display wakes, the idle timer restarts), and
+    // the pointer does not move.
+    private static void NudgeMouse()
+    {
+        var input = new Input { Type = 0 /* INPUT_MOUSE */, Mouse = new MouseInput { Dx = 0, Dy = 0, Flags = 0x0001 /* MOUSEEVENTF_MOVE */ } };
+        SendInput(1, [input], Marshal.SizeOf<Input>());
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput
+    {
+        public int Dx;
+        public int Dy;
+        public uint MouseData;
+        public uint Flags;
+        public uint Time;
+        public IntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Input
+    {
+        public uint Type;
+        public MouseInput Mouse;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint count, Input[] inputs, int size);
 
     /// <summary>30 compositor waits timed, the lock state and the session type.</summary>
     public static DisplayConditions Inspect()

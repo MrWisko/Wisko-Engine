@@ -69,10 +69,10 @@ public sealed partial class Renderer
 
     private bool IsOverEnvironmentPanel(float x, float y) => EnvironmentPanelVisible && EnvironmentPanelRect.Contains(x, y);
 
-    private bool UniversalAvailable => _backend == RenderBackendKind.OpenGL && _universal is { Started: false } or { Healthy: true };
+    private bool UniversalAvailable => (_backend == RenderBackendKind.OpenGL || UniversalOnMetal) && _universal is { Started: false } or { Healthy: true };
 
     /// <summary>What this editor's renderer can draw (see <see cref="RendererCapabilities"/>).</summary>
-    internal RendererCapabilities Capabilities => RendererCapabilities.For(_backend, UniversalAvailable);
+    internal RendererCapabilities Capabilities => RendererCapabilities.For(_backend, UniversalAvailable, UniversalOnMetal, _universalMetalReason ?? _universal?.FailureReason);
 
     /// <summary>Shows the panel on <paramref name="tab"/>, or closes it (null). A drag in progress is recorded first.</summary>
     private void ShowEnvironmentPanel(EnvironmentTab? tab, bool showSceneView = false)
@@ -91,7 +91,7 @@ public sealed partial class Renderer
         if (tab is { } chosen)
         {
             _environmentTab = chosen;
-            if (chosen != EnvironmentTab.Materials)
+            if (chosen is not (EnvironmentTab.Materials or EnvironmentTab.Particles))
             {
                 _environmentGlobalTab = chosen;
             }
@@ -131,7 +131,10 @@ public sealed partial class Renderer
 
     private List<SheetRow> SheetRows() => _environmentTab == EnvironmentTab.Materials
         ? MaterialSheet.Rows(MaterialTarget().Target, _sheetColor, UsingUniversal, _playMode.IsPlaying, Capabilities)
-        : EnvironmentSheet.Rows(_environmentTab, EffectiveAtmosphere, _graphicsState.Settings, EditorGraphics, Capabilities, _sheetColor, _playMode.IsPlaying);
+        : _environmentTab == EnvironmentTab.Particles
+            ? ParticleSheet.Rows(ParticleTarget().Target, _sheetColor, _playMode.IsPlaying)
+            : EnvironmentSheet.Rows(_environmentTab, EffectiveAtmosphere, _graphicsState.Settings, EditorGraphics, Capabilities, _sheetColor, _playMode.IsPlaying,
+            new RenderingNotes(_resolutionNote, SafeguardNote));
 
     // The Parts a Material edit changes: the one selected model (its shown material), else the selected primitives
     // (models in a mixed selection are skipped).
@@ -157,8 +160,9 @@ public sealed partial class Renderer
             var names = materials.Select((m, i) => string.IsNullOrWhiteSpace(m.Name) ? $"Material {i + 1}" : m.Name).ToArray();
             var edited = first.ModelMaterials?.Get(_materialIndex);
             var shown = edited ?? MaterialResolver.ImportedAsSurface(asset, _materialIndex, ProjectRoot);
+            var modelShared = SharedMaterialInfo(first);
             return (new MaterialSheetTarget($"{first.Name} (model)", true, shown, shown.BaseColor, names, _materialIndex, edited is not null,
-                first.Light, ShowLight: true), [first]);
+                first.Light, ShowLight: true, modelShared.Names, modelShared.Selected, modelShared.Users), [first]);
         }
 
         var primitives = selected.Where(p => p.Model is null).ToArray();
@@ -174,8 +178,9 @@ public sealed partial class Renderer
             label += " (models skipped)";
         }
 
+        var shared = SharedMaterialInfo(shownPart);
         return (new MaterialSheetTarget(label, false, shownPart.Material ?? SurfaceMaterial.Default, shownPart.Color, [], 0, false,
-            shownPart.Light, ShowLight: true), primitives);
+            shownPart.Light, ShowLight: true, shared.Names, shared.Selected, shared.Users), primitives);
     }
 
     // ------------------------------------------------------------------------------------------------- input
@@ -261,8 +266,38 @@ public sealed partial class Renderer
         if (row.Key == "e.viewport")
         {
             EditorGraphics = RenderingSheet.ClickPreference(EditorGraphics, row.Key, hit.Part, hit.Index);
+            if (ProjectId is { } chosenFor)
+            {
+                // Choosing a 3D View level (Project too) ends the quality safeguard for this project on this computer.
+                EditorGraphics = EditorGraphics.WithViewChosen(chosenFor);
+                if (_safeguard is not null)
+                {
+                    _safeguard = null;
+                    Console.WriteLine("[Graphics] 3D View chosen for this project: the quality safeguard no longer applies to it");
+                }
+            }
+
             EditorGraphicsChanged?.Invoke(EditorGraphics);
             Console.WriteLine($"[Graphics] 3D View quality: {EditorGraphics.ViewportQuality}");
+            return;
+        }
+
+        if (row.Key is "e.fullscreen" or "e.fsmode")
+        {
+            EditorGraphics = RenderingSheet.ClickPreference(EditorGraphics, row.Key, hit.Part, hit.Index);
+            EditorGraphicsChanged?.Invoke(EditorGraphics);
+            Console.WriteLine($"[Graphics] Fullscreen: {EditorGraphics.PlayFullscreen}"
+                + (EditorGraphics.PlayFullscreen == FullscreenKind.Exclusive
+                    ? (EditorGraphics.ExclusiveWidth > 0 ? $" {EditorGraphics.ExclusiveWidth}x{EditorGraphics.ExclusiveHeight} {EditorGraphics.ExclusiveRefreshRate} Hz" : " (current mode)")
+                    : string.Empty));
+            return;
+        }
+
+        if (row.Key == "e.resolution")
+        {
+            EditorGraphics = RenderingSheet.ClickPreference(EditorGraphics, row.Key, hit.Part, hit.Index);
+            EditorGraphicsChanged?.Invoke(EditorGraphics);
+            Console.WriteLine($"[Graphics] 3D Resolution: {EditorGraphics.RenderResolution}");
             return;
         }
 
@@ -279,6 +314,10 @@ public sealed partial class Renderer
         else if (_environmentTab == EnvironmentTab.Materials)
         {
             HandleMaterialHit(row, hit);
+        }
+        else if (_environmentTab == EnvironmentTab.Particles)
+        {
+            HandleParticleHit(row, hit);
         }
         else
         {
@@ -329,15 +368,16 @@ public sealed partial class Renderer
         }
 
         var key = row.Key;
+        if (HandleSharedMaterialHit(row, hit, parts))
+        {
+            return;
+        }
+
         switch (hit.Part)
         {
             case SheetHitPart.Slider:
-                // One drag = one undo step: remember where it started, apply live, record on release.
-                SyncSheetHsv();
-                _sheetDrag = row;
-                _sheetDragParts = parts;
-                _sheetDragBefore = parts.Select(PartSnapshot.FromPart).ToArray();
-                ApplySheetDrag(row, hit.Fraction);
+                // One drag = one undo step (with the other users of a shared material): apply live, record on release.
+                StartPartsDrag(row, parts, hit.Fraction);
                 return;
 
             case SheetHitPart.Toggle or SheetHitPart.Option or SheetHitPart.Previous or SheetHitPart.Next:
@@ -423,8 +463,13 @@ public sealed partial class Renderer
             case SheetRowKind.Slider when key.StartsWith("l.", StringComparison.Ordinal):
                 EditLights(parts, light => MaterialSheet.SlideLight(light, key, fraction));
                 return;
+            case SheetRowKind.Slider when key.StartsWith("p.", StringComparison.Ordinal):
+                EditParticles(parts, e => ParticleSheet.Slide(e, key, fraction));
+                PushSharedAssets(parts);
+                return;
             case SheetRowKind.Slider:
                 EditMaterials(parts, (m, _) => MaterialSheet.Slide(m, key, fraction));
+                PushSharedAssets(parts);
                 return;
         }
 
@@ -436,6 +481,7 @@ public sealed partial class Renderer
         var snapped = ColorSpace.Snap(_sheetHsv.ToColor().ToVector3());
         _sheetHsvSource = snapped;
         SetSheetColor(parts, key, snapped);
+        PushSharedAssets(parts);
     }
 
     // A Hue / Saturation / Brightness row moved: the HSV being edited follows it (false for other rows).
@@ -460,12 +506,13 @@ public sealed partial class Renderer
     private void CommitSheetDrag()
     {
         var drag = _sheetDrag;
-        var parts = _sheetDragParts;
+        var parts = _sheetDragRecord ?? _sheetDragParts;
         var before = _sheetDragBefore;
         var settings = _sheetDragSettings;
         var atmosphere = _sheetDragAtmosphere;
         _sheetDrag = null;
         _sheetDragParts = null;
+        _sheetDragRecord = null;
         _sheetDragBefore = null;
         _sheetDragSettings = null;
         _sheetDragAtmosphere = null;
@@ -482,7 +529,7 @@ public sealed partial class Renderer
             return;
         }
 
-        var label = colorDrag ? ColorLabel(drag.Key) : drag.Label;
+        var label = colorDrag ? drag.Key.StartsWith("p.", StringComparison.Ordinal) ? ParticleColorLabel(drag.Key) : ColorLabel(drag.Key) : drag.Label;
         if (settings is not null)
         {
             RecordRenderSettings(settings, _graphicsState.Settings, label);
@@ -511,18 +558,21 @@ public sealed partial class Renderer
         {
             _graphicsState.Set(settings);
         }
-        else if (_sheetDragParts is { } parts && _sheetDragBefore is { } before)
+        else if ((_sheetDragRecord ?? _sheetDragParts) is { } parts && _sheetDragBefore is { } before)
         {
             for (var i = 0; i < parts.Length; i++)
             {
                 before[i].ApplyGraphics(parts[i]);
                 parts[i].Color = before[i].Color;
             }
+
+            AdoptSharedAssets();
         }
 
         DropAtmosphereDrag();
         _sheetDrag = null;
         _sheetDragParts = null;
+        _sheetDragRecord = null;
         _sheetDragBefore = null;
         _sheetDragSettings = null;
         _sheetHsvSource = null;
@@ -657,6 +707,9 @@ public sealed partial class Renderer
     {
         switch (key)
         {
+            case "p.color" or "p.endColor":
+                EditParticles(parts, e => ParticleSheet.SetColor(e, key, color));
+                return;
             case "m.color":
                 foreach (var part in parts.Where(p => p.Model is null))
                 {
@@ -674,12 +727,15 @@ public sealed partial class Renderer
         }
     }
 
+    // One undo step for the Parts and the other users of their shared assets (which follow the edit).
     private void ChangeParts(string label, Part[] parts, Func<bool> apply)
     {
-        var before = parts.Select(PartSnapshot.FromPart).ToArray();
+        var recorded = WithSharedPeers(parts);
+        var before = recorded.Select(PartSnapshot.FromPart).ToArray();
         if (apply())
         {
-            RecordParts(label, parts, before);
+            PushSharedAssets(parts);
+            RecordParts(label, recorded, before);
         }
     }
 
@@ -751,9 +807,11 @@ public sealed partial class Renderer
                     "m.emissive" => target.Material.EmissiveColor,
                     "m.outlineColor" => target.Material.OutlineColor,
                     "l.color" => target.Light?.Color ?? new Vector3(1f, 1f, 1f),
-                    _ => (Vector3?)null
+                    _ => null
                 }
-                : null;
+                : _environmentTab == EnvironmentTab.Particles && ParticleTarget().Target?.Particles is { } particles
+                    ? ParticleSheet.ColorOf(particles.Effect, key)
+                    : null;
         if (color is { } c && !Equals(_sheetHsvSource, c))
         {
             _sheetHsvSource = c;

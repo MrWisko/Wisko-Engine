@@ -59,6 +59,14 @@ internal static partial class EditorFlowSmokeTests
         RunShowcase(Section, work, screenshotDir, report);
         RunReleasePrep(Section, work, screenshotDir, report);
         RunRuntimeNotice(Section, work, screenshotDir, report);
+        RunWisko100(Section, work, screenshotDir, report);
+        RunCanvas(Section, work, screenshotDir, report);
+        RunParticles(Section, work, screenshotDir, report);
+        RunExport(Section, work, screenshotDir, report);
+        RunDevBuild(Section, work, screenshotDir, report);
+        RunGuiEditor(Section, work, screenshotDir, report);
+        RunWorkspace(Section, work, screenshotDir, report);
+        RunStability(Section, work, screenshotDir, report);
     }
 
     private static ProjectInfo CreateProject(string projectsRoot, string name, (string Name, Vector3 Position)[] parts)
@@ -92,7 +100,16 @@ internal static partial class EditorFlowSmokeTests
             EditorPreferencesPath = Path.Combine(root, Wisko.Engine.Graphics.EditorGraphicsPreferences.FileName),
             RenderBackend = RenderBackendKind.OpenGL
         };
+        RunSession(report, settings, label, create, after, root);
+    }
 
+    // The same with the session's own settings (Workspace V1: a workspace session instead of --projects).
+    private static void RunSession(TestReport report, EngineApplicationSettings settings, string label, Func<EngineApplication, EngineWindow, EditorFlow> create,
+        Action<TestReport, EditorFlow, string> after, string root)
+    {
+        // Flows written before Wisko 1.0.0 drive the editor while playing (Stop on the toolbar, panels): they play as
+        // Debug Play. The Immersive Play flow clears this itself.
+        Renderer.PresentationForTests = PlayPresentation.Debug;
         var gameType = Type.GetType("Wisko.Editor.WiskoEditorModule, Wisko.Editor", throwOnError: true)!;
         var game = (IGameModule)Activator.CreateInstance(gameType, nonPublic: true)!;
         var log = GuiSmokeTest.ConsoleTee.Start();
@@ -116,6 +133,10 @@ internal static partial class EditorFlowSmokeTests
         report.Check($"{label}: no GL errors (KHR_debug)", flow.GlErrors.Count == 0 && !text.Contains("[OpenGL] Error", StringComparison.Ordinal),
             flow.GlErrors.Count == 0 ? flow.GlNote : string.Join(" | ", flow.GlErrors.Take(3)));
         report.Check($"{label}: nothing was auto-saved on leave", !text.Contains("[Project] Auto-saved", StringComparison.Ordinal));
+        // The run's own conditions, like the display check at the start: the script drives the editor by itself, so a
+        // real key, button or wheel press in its window, or a minimized window, means the run was disturbed.
+        report.Check($"{label}: nothing from outside the test reached its window (no real key, button or wheel press; never minimized while the script ran)",
+            flow.OutsideEvents.Count == 0, string.Join("; ", flow.OutsideEvents.Take(4)));
         after(report, flow, root);
     }
 
@@ -393,6 +414,8 @@ internal static partial class EditorFlowSmokeTests
         private GlfwMouseButton? _releasePending;
         private float _x;
         private float _y;
+        private readonly List<string> _outside = [];
+        private bool _minimizedNoted;
 
         protected EditorFlow(TestReport report, EngineApplication app, EngineWindow window, string? screenshotDir)
         {
@@ -402,7 +425,35 @@ internal static partial class EditorFlowSmokeTests
             Input = (InputManager)typeof(EngineApplication).GetField("_input", Hidden)!.GetValue(app)!;
             Renderer = (Renderer)typeof(EngineApplication).GetField("_renderer", Hidden)!.GetValue(app)!;
             _screenshotDir = screenshotDir;
+
+            // Scripted input goes to the editor's input directly, never through these window events: they come from a
+            // real keyboard or mouse only. Focus and minimizing are logged as they happen.
+            window.KeyDown += e => NoteOutside($"the key {e.Key} was pressed");
+            window.MouseDown += e => NoteOutside(FormattableString.Invariant(
+                $"the {e.Button} mouse button was pressed at {window.MouseState.Position.X:F0},{window.MouseState.Position.Y:F0}"));
+            window.MouseWheel += e => NoteOutside(FormattableString.Invariant($"the mouse wheel turned ({e.OffsetX:F1}, {e.OffsetY:F1})"));
+            window.FocusedChanged += e => Console.WriteLine(
+                $"[Test window] {(e.IsFocused ? "got" : "lost")} the keyboard focus (frame {_frames}, step \"{Step}\")");
+            window.Minimized += e => Console.WriteLine(
+                $"[Test window] {(e.IsMinimized ? "minimized" : "restored")} (frame {_frames}, step \"{Step}\")");
         }
+
+        /// <summary>What reached the window from outside the test (real input, a minimized window), in order.</summary>
+        public IReadOnlyList<string> OutsideEvents => _outside;
+
+        private void NoteOutside(string what)
+        {
+            var note = $"{what} (frame {_frames}, step \"{Step}\")";
+            Console.WriteLine($"[Test window] from outside the test: {note}");
+            if (_outside.Count < 50)
+            {
+                _outside.Add(note);
+            }
+        }
+
+        private bool WindowMinimized => Window.WindowState == WindowState.Minimized || Window.ClientSize.X <= 0 || Window.ClientSize.Y <= 0;
+
+        private string WindowNote => $"window {Window.ClientSize.X}x{Window.ClientSize.Y}, {Window.WindowState}";
 
         protected TestReport Report { get; }
 
@@ -468,6 +519,21 @@ internal static partial class EditorFlowSmokeTests
             if (Failure is not null)
             {
                 return;
+            }
+
+            // A step about to run in a minimized window: its clicks and pictures would mean nothing.
+            if (WindowMinimized)
+            {
+                if (!_minimizedNoted && !Finished)
+                {
+                    NoteOutside($"the window was minimized while the script ran ({WindowNote})");
+                }
+
+                _minimizedNoted = true;
+            }
+            else
+            {
+                _minimizedNoted = false;
             }
 
             if (Finished)
@@ -583,6 +649,11 @@ internal static partial class EditorFlowSmokeTests
             yield return 2;
             if (_screenshotDir is not null)
             {
+                if (Window.FramebufferSize.X <= 0 || Window.FramebufferSize.Y <= 0)
+                {
+                    Console.WriteLine($"[Test window] screenshot {name} not saved: nothing to read ({WindowNote})");
+                }
+
                 WindowCapture.SaveGlFrontBuffer(Path.Combine(_screenshotDir, name + ".png"), Window.FramebufferSize.X, Window.FramebufferSize.Y);
             }
 
@@ -638,6 +709,20 @@ internal static partial class EditorFlowSmokeTests
             Step = $"{label}: Cube";
             Click(FindMenuItem("Cube"));
             yield return 6;
+        }
+
+        /// <summary>
+        /// Waits <paramref name="seconds"/> of real time, a frame at a time (at least one frame). For checks of something
+        /// that lasts a known time (a one-shot clip), which a fixed number of frames only matches at the usual frame rate.
+        /// </summary>
+        protected static IEnumerable<int> WaitSeconds(double seconds)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            do
+            {
+                yield return 1;
+            }
+            while (clock.Elapsed.TotalSeconds < seconds);
         }
 
         protected IEnumerable<int> PlayStop()
@@ -751,7 +836,7 @@ internal static partial class EditorFlowSmokeTests
                 Explorer.ScrollList(13f, Width, Height, scripts, Workspace);
             }
 
-            throw new InvalidOperationException($"nothing to click for step \"{Step}\"");
+            throw new InvalidOperationException($"nothing to click for step \"{Step}\" ({WindowNote})");
         }
 
         protected (float X, float Y) PartRow(string name) => Row(h => h.Kind == ExplorerRowKind.Part && h.Part?.Name == name);
@@ -799,7 +884,7 @@ internal static partial class EditorFlowSmokeTests
         protected (float X, float Y) Find(Func<float, float, bool> hit, float top, float bottom, float left = 0f) =>
             TryFind(hit, left, top, bottom, out var b)
                 ? ((b.MinX + b.MaxX) * 0.5f, (b.MinY + b.MaxY) * 0.5f)
-                : throw new InvalidOperationException($"nothing to click for step \"{Step}\"");
+                : throw new InvalidOperationException($"nothing to click for step \"{Step}\" ({WindowNote})");
 
         private bool TryFind(Func<float, float, bool> hit, float left, float top, float bottom, out (float MinX, float MinY, float MaxX, float MaxY) bounds)
         {
@@ -870,5 +955,8 @@ internal static partial class EditorFlowSmokeTests
         protected string DialogButtons => Request is { } request ? string.Join("|", request.Buttons) : string.Empty;
 
         protected void Check(string label, bool passed, string? detail = null) => Report.Check(label, passed, detail);
+
+        /// <summary>Where screenshots go (null: none were asked for).</summary>
+        protected string? ScreenshotDirectory => _screenshotDir;
     }
 }

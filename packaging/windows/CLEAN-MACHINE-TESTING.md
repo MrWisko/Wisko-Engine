@@ -15,11 +15,11 @@ The development PC cannot show what a new user sees:
 Only a fresh Windows can show:
 
 - whether the self-contained app starts without any .NET;
-- what model import and file dialogs do without the Visual C++ runtime;
+- that model import and file dialogs work with the installer's bundled Visual C++ runtime on a PC without it;
 - what SmartScreen shows for the unsigned installer;
 - a per-user install as a standard user;
 - uninstall and upgrade on a machine without leftovers;
-- Windows 10, which the installer accepts but 0.1.0 does not claim to support until it has been tested.
+- Windows 10, which the installer accepts but Wisko does not claim to support until it has been tested.
 
 ## Host
 
@@ -156,16 +156,16 @@ Before each test, revert to the named snapshot. For every test, record:
 | T1 | S0, S1 | Runtime state: `HKLM\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64`; whether `vcruntime140.dll`, `vcruntime140_1.dll` and `msvcp140.dll` are in `System32` (with versions); `dotnet --list-runtimes`; Smart App Control's state (Windows Security > App & browser control) | Recorded. This states what "clean" means for the other tests. |
 | T2 | S1 | Installer as the standard user, default options, after marking the copied files as downloaded (below) | SmartScreen warns about an unsigned app (record the text); no UAC prompt; installed in `%LOCALAPPDATA%\Programs\Wisko`; Start menu entry; examples in `Documents\Wisko\Projects`. If T1 found the Visual C++ runtime missing: the finished page asks whether to open Microsoft's link; No opens nothing, Yes opens https://aka.ms/vc14/vc_redist.x64.exe in the browser and installs nothing by itself |
 | T3 | after T2 | First start | Hub without any .NET installed; the OpenGL version is in the log (Wisko needs 3.3); one `[Startup] Visual C++ runtime:` line in the log; new project, Play Mode and a Lua script work. Without the runtime: one message after the Hub appears, explaining it and offering Microsoft's link (answer No here) |
-| T4 | after T2 | Import a model, without the Visual C++ runtime | No crash. The toast says the file dialog needs the Microsoft Visual C++ Redistributable (x64), and the message offers the link again. Opening an example project with models: they stay placeholders and the log names the runtime. Record the exact texts. |
-| T5 | after T2 | Choose a texture (Materials) and a project image (Hub), without the Visual C++ runtime | No crash; the same explanation; everything else keeps working. |
-| T6 | S1 | Install Microsoft's Visual C++ Redistributable (from Microsoft, as administrator), take S2, repeat T2 to T5 | Import and dialogs work |
+| T4 | after T2 | Import a model, on a Windows without the Visual C++ runtime | It works: setup put `msvcp140.dll`, `vcruntime140.dll` and `vcruntime140_1.dll` next to `Wisko.exe`, and the log's `[Startup] Visual C++ runtime:` line names that folder. Opening an example project with models shows the models. |
+| T5 | after T2 | Choose a texture (Materials) and a project image (Hub), on a Windows without the Visual C++ runtime | The file dialogs open; everything works. |
+| T6 | S1 | Copy the installed Wisko folder without those three DLLs (as the portable zip is) and start it: model import and file dialogs | No crash: Wisko explains that the Microsoft Visual C++ Redistributable (x64) is missing and offers Microsoft's link; everything else works. |
 | T7 | S1 | Portable zip, extracted to a folder whose path has spaces and non-ASCII characters | As T3 to T5 |
 | T8 | after T3 | Uninstall (Settings > Apps), once while Wisko runs and once after closing it | Refused while Wisko runs. Afterwards the app folder is gone, and `Documents\Wisko\Projects` and `%LOCALAPPDATA%\Wisko` remain. |
 | T9 | S2 | Upgrade: install an older test build, open a project, then install the new build | Project intact; stale files of the old build gone |
 | T10 | S1 | Only if a native rebuild is approved: an app folder with the rebuilt DLLs | Import and dialogs work without the runtime (NATIVE-LIBRARIES.md check 7) |
 | T11 | S1 | Installer "for all users" (administrator) | UAC prompt; installed in `Program Files` |
 | T12 | Windows 10 guest | T2 to T5, only with a suitable licensed Windows 10 image (no evaluation exists) | Needed before Windows 10 may be called supported; until then it is not blocked but unverified |
-| T13 | S1, if T1 found Smart App Control on (or in evaluation) | The marked installer and the marked portable `Wisko.exe` | Expected for an unsigned build: blocked, without a per-app way to allow it. Record the exact message. This is what users with Smart App Control on would see ([distribution-and-signing.md](../../docs/distribution-and-signing.md)). Do not turn Smart App Control off in the snapshot used for the other tests. |
+| T13 | S1, if T1 found Smart App Control on (or in evaluation) | The marked installer and the marked portable `Wisko.exe` | Expected for an unsigned build: blocked, without a per-app way to allow it. Record the exact message. This is what users with Smart App Control on would see ([known limitations](../../docs/known-limitations.md)). Do not turn Smart App Control off in the snapshot used for the other tests. |
 
 The VM's virtual GPU is not representative: rendering looks and speed are not judged here. If OpenGL 3.3 is not
 available in the VM, record what Wisko shows; that tests its error path.

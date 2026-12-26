@@ -191,14 +191,10 @@ public sealed partial class Renderer
             return;
         }
 
-        var vertices = BuildParticleVertices(gameplay.Particles, camera, ref _particleFloats);
-        LastParticleCount = vertices / 6;
-        if (vertices > 0)
-        {
-            _particleQuads ??= new DynamicColoredMesh();
-            _particleQuads.Update(_particleFloats, vertices);
-            _particleQuads.Draw(PrimitiveType.Triangles);
-        }
+        // The Universal renderer draws particles as textured quads with the frame's sprites
+        // (Renderer.Sprites); here they are only counted.
+        LastParticleCount = global::System.Math.Min(gameplay.Particles.TotalCount, MaxParticleVertices / 6);
+        _ = camera;
     }
 
     // Before the frame's world: every camera with a feed is rendered into its own texture (world, particles, lines; no
@@ -338,6 +334,7 @@ public sealed partial class Renderer
         {
             ReleaseCameraFeeds();
             _debugLines?.Dispose();
+            DisposeColliderOutlines();
             _particleQuads?.Dispose();
             _feedsTimer.Dispose();
             _overlayTimer.Dispose();

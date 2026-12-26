@@ -5,6 +5,9 @@
     <Product>Wisko Engine</Product>
     <Company>Wisko Industry Development</Company>
     <Copyright>Copyright 2026 Wisko Industry Development</Copyright>
+    <!-- The Wisko version, in one place: the editor (Wisko.exe), the game player every export ships, and the engine's
+         WiskoVersion metadata (an export checks that the game runtime is the editor's own version). -->
+    <WiskoVersion>1.0.0</WiskoVersion>
   </PropertyGroup>
 
   <!-- Release builds are reproducible and contain no paths from the machine that built them: source paths in the DLLs

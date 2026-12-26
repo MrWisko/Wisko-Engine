@@ -18,7 +18,7 @@ namespace Wisko.Engine.Physics;
 /// the world's gravity for a dynamic body that has gravity; LinearDamping / AngularDamping (per second) slow it.
 /// </summary>
 internal readonly record struct PhysicsMaterial(float Friction, bool CanCollide, bool Gravity, bool IsTrigger = false, bool IsEnvironment = false, bool ReportsContacts = false,
-    int Group = 0, int Layer = 0, int Id = 0, float GravityScale = 1f, float LinearDamping = 0f, float AngularDamping = 0f)
+    int Group = 0, int Layer = 0, int Id = 0, float GravityScale = 1f, float LinearDamping = 0f, float AngularDamping = 0f, bool CanTouch = true)
 {
     /// <summary>Anything the integrator must do beyond full gravity (no gravity, another scale, damping).</summary>
     public bool CustomIntegration => !Gravity || GravityScale != 1f || LinearDamping > 0f || AngularDamping > 0f;
@@ -166,8 +166,10 @@ internal struct PhysicsNarrowPhaseCallbacks(SpringSettings contactSpring, float 
 
         if (materialA.IsTrigger || materialB.IsTrigger)
         {
+            // A Part with CanTouch off is invisible to triggers.
             return !materialA.IsEnvironment && !materialB.IsEnvironment
                 && (materialA.IsTrigger || materialA.CanCollide) && (materialB.IsTrigger || materialB.CanCollide)
+                && materialA.CanTouch && materialB.CanTouch
                 && (materialA.ReportsContacts || materialB.ReportsContacts);
         }
 
@@ -184,7 +186,8 @@ internal struct PhysicsNarrowPhaseCallbacks(SpringSettings contactSpring, float 
         var materialA = materials.Of(pair.A);
         var materialB = materials.Of(pair.B);
         var trigger = materialA.IsTrigger || materialB.IsTrigger;
-        if ((materialA.ReportsContacts || materialB.ReportsContacts) && manifold.Count > 0)
+        // Touches with a Part whose CanTouch is off are not reported (it still collides).
+        if ((materialA.ReportsContacts || materialB.ReportsContacts) && materialA.CanTouch && materialB.CanTouch && manifold.Count > 0)
         {
             // The deepest contact (the first of equally deep ones) stands for the pair.
             var deepest = 0;

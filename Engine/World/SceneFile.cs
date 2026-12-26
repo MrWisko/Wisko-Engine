@@ -8,7 +8,11 @@ using Wisko.Engine.Platform;
 namespace Wisko.Engine.World;
 
 /// <summary>A scene file's contents: its Parts and the host environment objects the world deleted (empty: all present).</summary>
-public sealed record SceneContents(List<Part> Parts, IReadOnlyList<string> RemovedEnvironment);
+public sealed record SceneContents(List<Part> Parts, IReadOnlyList<string> RemovedEnvironment)
+{
+    /// <summary>Entries of the file that could not be read as parts (an unknown kind, a missing position): left out of <see cref="Parts"/>.</summary>
+    public int Skipped { get; init; }
+}
 
 public static class SceneFile
 {
@@ -102,6 +106,7 @@ public static class SceneFile
 
             // Groups are rebuilt from their members' paths: one group object per distinct path, parents first.
             var groups = new Dictionary<string, PartGroup>(StringComparer.Ordinal);
+            var skipped = 0;
             foreach (var dto in dtos)
             {
                 if (TryFromDto(dto, resolveModel, out var part))
@@ -109,8 +114,13 @@ public static class SceneFile
                     part.Group = GroupFromPath(dto.Group, groups);
                     parts.Add(part);
                 }
+                else
+                {
+                    skipped++;
+                }
             }
 
+            contents = contents with { Skipped = skipped };
             return true;
         }
         catch (Exception ex)
@@ -199,10 +209,20 @@ public static class SceneFile
                 IsTrigger = part.IsTrigger ? true : null,
                 Friction = FrictionToDto(part),
                 Mass = part.MassOverride,
+                Collider = ColliderToDto(part),
+                CanTouch = part.CanTouch ? null : false,
+                CanQuery = part.CanQuery ? null : false,
+                ContinuousCollision = part.ContinuousCollision ? true : null,
                 Scripts = ScriptsToDto(part),
                 Animation = AnimationToDto(part.Animation),
                 Materials = Graphics.GraphicsDto.ToDto(part.ModelMaterials),
-                Light = Graphics.GraphicsDto.ToDto(part.Light)
+                Light = Graphics.GraphicsDto.ToDto(part.Light),
+                Sound = SoundToDto(part.Sound),
+                Sprite = SpriteToDto(part.Sprite),
+                Decals = DecalsToDto(part.Decals),
+                ReflectionProbe = ProbeToDto(part.ReflectionProbe),
+                Particles = ParticlesToDto(part.Particles),
+                MaterialLinks = LinksToDto(part.MaterialLinks)
             };
         }
 
@@ -221,10 +241,51 @@ public static class SceneFile
             IsTrigger = part.IsTrigger ? true : null,
             Friction = FrictionToDto(part),
             Mass = part.MassOverride,
+            Collider = ColliderToDto(part),
+            CanTouch = part.CanTouch ? null : false,
+            CanQuery = part.CanQuery ? null : false,
+            ContinuousCollision = part.ContinuousCollision ? true : null,
             Scripts = ScriptsToDto(part),
             Material = Graphics.GraphicsDto.ToDto(part.Material),
-            Light = Graphics.GraphicsDto.ToDto(part.Light)
+            Light = Graphics.GraphicsDto.ToDto(part.Light),
+            Sound = SoundToDto(part.Sound),
+            Sprite = SpriteToDto(part.Sprite),
+            Decals = DecalsToDto(part.Decals),
+            ReflectionProbe = ProbeToDto(part.ReflectionProbe),
+            Particles = ParticlesToDto(part.Particles),
+            MaterialLinks = LinksToDto(part.MaterialLinks)
         };
+    }
+
+    // A Part's particle effect and shared material links (absent when it has none).
+    private static PartParticlesDto? ParticlesToDto(PartParticles? particles) => particles is null
+        ? null
+        : new PartParticlesDto
+        {
+            Asset = particles.EffectAsset,
+            PlayOnStart = particles.PlayOnStart ? null : false,
+            Effect = Gameplay.ParticleEffect.ToDto(particles.Effect, null)
+        };
+
+    private static PartParticles? ParticlesFromDto(PartParticlesDto? dto) => dto is null
+        ? null
+        : new PartParticles
+        {
+            EffectAsset = dto.Asset,
+            PlayOnStart = dto.PlayOnStart != false,
+            Effect = dto.Effect is { } effect ? Gameplay.ParticleEffect.FromDto(effect) : Gameplay.ParticleEffect.Default
+        }.Sanitized();
+
+    private static MaterialLinkDto[]? LinksToDto(IReadOnlyList<Graphics.MaterialLink>? links) =>
+        links is not { Count: > 0 } ? null : [.. links.Select(l => new MaterialLinkDto { Index = l.Index, Path = l.Path })];
+
+    private static IReadOnlyList<Graphics.MaterialLink>? LinksFromDto(MaterialLinkDto[]? dtos)
+    {
+        var links = (dtos ?? [])
+            .Where(d => d.Index is >= 0 and < Graphics.MaterialOverrideSet.MaxMaterialIndex && !string.IsNullOrWhiteSpace(d.Path))
+            .GroupBy(d => d.Index).Select(g => new Graphics.MaterialLink(g.Key, g.First().Path!.Trim().Replace('\\', '/')))
+            .OrderBy(l => l.Index).ToList();
+        return links.Count == 0 ? null : links;
     }
 
     private static bool TryFromDto(ScenePartDto dto, Func<string, ModelAsset?>? resolveModel, out Part part)
@@ -355,7 +416,186 @@ public static class SceneFile
         part.IsTrigger = dto.IsTrigger == true;
         part.Friction = dto.Friction ?? Part.DefaultFriction;
         part.MassOverride = dto.Mass;
+        part.Collider = Enum.TryParse<ColliderShape>(dto.Collider, ignoreCase: true, out var collider) && Enum.IsDefined(collider)
+            ? collider
+            : ColliderShape.Default;
+        part.CanTouch = dto.CanTouch != false;
+        part.CanQuery = dto.CanQuery != false;
+        part.ContinuousCollision = dto.ContinuousCollision == true;
+        part.Sound = SoundFromDto(dto.Sound);
+        part.Sprite = SpriteFromDto(dto.Sprite);
+        part.Decals = DecalsFromDto(dto.Decals);
+        part.ReflectionProbe = dto.ReflectionProbe is { } probe
+            ? new PartReflectionProbe { Resolution = probe.Resolution ?? 128, Realtime = probe.Realtime == true, Intensity = probe.Intensity ?? 1f }.Sanitized()
+            : null;
+        part.Particles = ParticlesFromDto(dto.Particles);
+        part.MaterialLinks = LinksFromDto(dto.MaterialLinks);
     }
+
+    // A Part's sound, its settings written only when they differ from the defaults.
+    private static PartSoundDto? SoundToDto(PartSound? sound)
+    {
+        if (sound is null)
+        {
+            return null;
+        }
+
+        var d = new PartSound();
+        return new PartSoundDto
+        {
+            Clip = sound.Clip,
+            Volume = sound.Volume.Equals(d.Volume) ? null : sound.Volume,
+            Pitch = sound.Pitch.Equals(d.Pitch) ? null : sound.Pitch,
+            Loop = sound.Loop ? true : null,
+            PlayOnStart = sound.PlayOnStart ? null : false,
+            Spatial = sound.Spatial ? null : false,
+            MinDistance = sound.MinDistance.Equals(d.MinDistance) ? null : sound.MinDistance,
+            MaxDistance = sound.MaxDistance.Equals(d.MaxDistance) ? null : sound.MaxDistance,
+            Bus = sound.Bus == d.Bus ? null : sound.Bus
+        };
+    }
+
+    // A Part shown as a sprite or text; only what differs from the defaults is written.
+    private static PartSpriteDto? SpriteToDto(PartSprite? sprite)
+    {
+        if (sprite is null)
+        {
+            return null;
+        }
+
+        var d = new PartSprite();
+        return new PartSpriteDto
+        {
+            Texture = sprite.Texture,
+            Columns = sprite.Columns == d.Columns ? null : sprite.Columns,
+            Rows = sprite.Rows == d.Rows ? null : sprite.Rows,
+            Frame = sprite.Frame == d.Frame ? null : sprite.Frame,
+            LastFrame = sprite.LastFrame == d.LastFrame ? null : sprite.LastFrame,
+            Fps = sprite.Fps.Equals(d.Fps) ? null : sprite.Fps,
+            Loop = sprite.Loop ? null : false,
+            Facing = sprite.Facing == d.Facing ? null : sprite.Facing.ToString(),
+            Opacity = sprite.Opacity.Equals(d.Opacity) ? null : sprite.Opacity,
+            Additive = sprite.Additive ? true : null,
+            Lit = sprite.Lit ? true : null,
+            Text = sprite.Text,
+            TextBackground = sprite.TextBackground ? true : null,
+            CanvasWidth = sprite.IsCanvas ? sprite.CanvasWidth : null,
+            CanvasHeight = sprite.IsCanvas ? sprite.CanvasHeight : null
+        };
+    }
+
+    private static PartSprite? SpriteFromDto(PartSpriteDto? dto)
+    {
+        if (dto is null)
+        {
+            return null;
+        }
+
+        var d = new PartSprite();
+        return new PartSprite
+        {
+            Texture = dto.Texture,
+            Columns = dto.Columns ?? d.Columns,
+            Rows = dto.Rows ?? d.Rows,
+            Frame = dto.Frame ?? d.Frame,
+            LastFrame = dto.LastFrame ?? d.LastFrame,
+            Fps = dto.Fps ?? d.Fps,
+            Loop = dto.Loop != false,
+            Facing = Enum.TryParse<SpriteFacing>(dto.Facing, ignoreCase: true, out var facing) && Enum.IsDefined(facing) ? facing : d.Facing,
+            Opacity = dto.Opacity ?? d.Opacity,
+            Additive = dto.Additive == true,
+            Lit = dto.Lit == true,
+            Text = dto.Text,
+            TextBackground = dto.TextBackground == true,
+            CanvasWidth = dto.CanvasWidth ?? 0,
+            CanvasHeight = dto.CanvasHeight ?? 0
+        }.Sanitized();
+    }
+
+    // Decals (mesh-space projections); a decal with an unusable projection is dropped.
+    private static PartDecalDto[]? DecalsToDto(IReadOnlyList<PartDecal>? decals) =>
+        decals is not { Count: > 0 }
+            ? null
+            : decals.Select(d => new PartDecalDto
+            {
+                Texture = d.Texture,
+                Color = d.Color.Equals(new Vector3(1f, 1f, 1f)) ? null : ToColorBytes(d.Color),
+                Opacity = d.Opacity.Equals(1f) ? null : d.Opacity,
+                Roughness = d.Roughness.Equals(0.8f) ? null : d.Roughness,
+                Metallic = d.Metallic.Equals(0f) ? null : d.Metallic,
+                Uv = d.HasUvRegion ? [d.Uv.U0, d.Uv.V0, d.Uv.U1, d.Uv.V1] : null,
+                Projection = d.Projection
+            }).ToArray();
+
+    private static IReadOnlyList<PartDecal>? DecalsFromDto(PartDecalDto[]? dtos)
+    {
+        if (dtos is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        var decals = new List<PartDecal>();
+        foreach (var dto in dtos.Take(PartDecal.MaxPerPart))
+        {
+            if (dto.Projection is not { Length: 12 } projection)
+            {
+                continue;
+            }
+
+            var decal = new PartDecal
+            {
+                Texture = string.IsNullOrWhiteSpace(dto.Texture) ? null : dto.Texture,
+                Color = dto.Color is { Length: 3 } c ? new Vector3(c[0] / 255f, c[1] / 255f, c[2] / 255f) : new Vector3(1f, 1f, 1f),
+                Opacity = global::System.Math.Clamp(dto.Opacity ?? 1f, 0f, 1f),
+                Roughness = global::System.Math.Clamp(dto.Roughness ?? 0.8f, 0f, 1f),
+                Metallic = global::System.Math.Clamp(dto.Metallic ?? 0f, 0f, 1f),
+                Uv = dto.Uv is { Length: 4 } uv && uv.All(float.IsFinite)
+                    ? (global::System.Math.Clamp(uv[0], 0f, 1f), global::System.Math.Clamp(uv[1], 0f, 1f), global::System.Math.Clamp(uv[2], 0f, 1f), global::System.Math.Clamp(uv[3], 0f, 1f))
+                    : (0f, 0f, 1f, 1f),
+                Projection = projection
+            };
+            if (decal.IsValid)
+            {
+                decals.Add(decal);
+            }
+        }
+
+        return decals.Count == 0 ? null : decals;
+    }
+
+    private static PartProbeDto? ProbeToDto(PartReflectionProbe? probe) => probe is null
+        ? null
+        : new PartProbeDto
+        {
+            Resolution = probe.Resolution == 128 ? null : probe.Resolution,
+            Realtime = probe.Realtime ? true : null,
+            Intensity = probe.Intensity.Equals(1f) ? null : probe.Intensity
+        };
+
+    private static PartSound? SoundFromDto(PartSoundDto? dto)
+    {
+        if (dto is null || string.IsNullOrWhiteSpace(dto.Clip))
+        {
+            return null;
+        }
+
+        var d = new PartSound();
+        return new PartSound
+        {
+            Clip = dto.Clip,
+            Volume = dto.Volume ?? d.Volume,
+            Pitch = dto.Pitch ?? d.Pitch,
+            Loop = dto.Loop == true,
+            PlayOnStart = dto.PlayOnStart != false,
+            Spatial = dto.Spatial != false,
+            MinDistance = dto.MinDistance ?? d.MinDistance,
+            MaxDistance = dto.MaxDistance ?? d.MaxDistance,
+            Bus = dto.Bus ?? d.Bus
+        }.Sanitized();
+    }
+
+    // Wisko 1.0.0 collision keys are written only when they differ from the defaults, so older scenes stay byte-identical.
+    private static string? ColliderToDto(Part part) => part.Collider == ColliderShape.Default ? null : part.Collider.ToString();
 
     // Omitted when empty, so objects without scripts keep their exact original JSON.
     private static string[]? ScriptsToDto(Part part) =>
@@ -402,6 +642,69 @@ public static class SceneFile
     // exactly the original format; model instances leave ShapeType/Size null instead and use Color for their tint.
     // Locked and IsTrigger are omitted unless true; Gravity, CanCollide, Friction and Mass unless they differ from the
     // defaults (Mass is a manual mass; Auto is omitted); Scripts for objects without scripts.
+    private sealed class PartProbeDto
+    {
+        public int? Resolution { get; set; }
+        public bool? Realtime { get; set; }
+        public float? Intensity { get; set; }
+    }
+
+    private sealed class PartParticlesDto
+    {
+        public string? Asset { get; set; }
+        public bool? PlayOnStart { get; set; }
+        public Gameplay.ParticleEffectDto? Effect { get; set; }
+    }
+
+    private sealed class MaterialLinkDto
+    {
+        public int Index { get; set; }
+        public string? Path { get; set; }
+    }
+
+    private sealed class PartDecalDto
+    {
+        public string? Texture { get; set; }
+        public int[]? Color { get; set; }
+        public float? Opacity { get; set; }
+        public float? Roughness { get; set; }
+        public float? Metallic { get; set; }
+        public float[]? Uv { get; set; }
+        public float[]? Projection { get; set; }
+    }
+
+    private sealed class PartSpriteDto
+    {
+        public string? Texture { get; set; }
+        public int? Columns { get; set; }
+        public int? Rows { get; set; }
+        public int? Frame { get; set; }
+        public int? LastFrame { get; set; }
+        public float? Fps { get; set; }
+        public bool? Loop { get; set; }
+        public string? Facing { get; set; }
+        public float? Opacity { get; set; }
+        public bool? Additive { get; set; }
+        public bool? Lit { get; set; }
+        public string? Text { get; set; }
+        public bool? TextBackground { get; set; }
+        public int? CanvasWidth { get; set; }
+        public int? CanvasHeight { get; set; }
+    }
+
+    private sealed class PartSoundDto
+    {
+        public string Clip { get; set; } = string.Empty;
+        public float? Volume { get; set; }
+        public float? Pitch { get; set; }
+        public bool? Loop { get; set; }
+        public bool? PlayOnStart { get; set; }
+        public bool? Spatial { get; set; }
+        public float? MinDistance { get; set; }
+        public float? MaxDistance { get; set; }
+        public string? Bus { get; set; }
+    }
+
     private sealed class ScenePartDto
     {
         public string Name { get; set; } = string.Empty;
@@ -420,6 +723,22 @@ public static class SceneFile
         public bool? IsTrigger { get; set; }
         public float? Friction { get; set; }
         public float? Mass { get; set; }
+
+        // Wisko 1.0.0 (optional): the collider ("Box", "Sphere", "Capsule", "ConvexHull", "Mesh", "Compound", "Auto"),
+        // CanTouch / CanQuery (written when false) and ContinuousCollision (written when true). An unknown collider name
+        // reads as Default.
+        public string? Collider { get; set; }
+        public bool? CanTouch { get; set; }
+        public bool? CanQuery { get; set; }
+        public bool? ContinuousCollision { get; set; }
+
+        // Wisko 1.0.0 (optional): the Part's sound, and its sprite or text.
+        public PartSoundDto? Sound { get; set; }
+        public PartSpriteDto? Sprite { get; set; }
+        public PartDecalDto[]? Decals { get; set; }
+        public PartProbeDto? ReflectionProbe { get; set; }
+        public PartParticlesDto? Particles { get; set; }
+        public MaterialLinkDto[]? MaterialLinks { get; set; }
         public string[]? Scripts { get; set; }
 
         // A model instance's animation settings (ModelAnimationSettings); absent when they are the defaults. Older builds

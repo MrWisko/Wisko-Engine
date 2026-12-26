@@ -59,7 +59,8 @@ public sealed class GlyphAtlas : IDisposable
 
     public long UsedPixels { get; private set; }
 
-    /// <summary>Allocates the R8 texture (clamp-to-edge, bilinear) on the atlas surface.</summary>
+    /// <summary>Allocates the R8 texture (clamp-to-edge, bilinear) on the atlas surface, zeroed: a new texture's
+    /// contents are undefined, and bilinear sampling at a glyph's edge reads its padding gutter.</summary>
     public void Initialize()
     {
         if (_initialized)
@@ -68,6 +69,7 @@ public sealed class GlyphAtlas : IDisposable
         }
 
         _surface.Create(Size);
+        _surface.Upload(0, 0, Size, Size, new byte[Size * Size]);
         _initialized = true;
     }
 

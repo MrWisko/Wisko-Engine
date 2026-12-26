@@ -20,7 +20,7 @@ public sealed partial class Renderer
 
     private ToolbarView ToolbarState =>
         new(_toolState.ActiveTool, _worldPanelOn, _colorPanel.IsVisible, _outputPanelOn, _playMode.IsPlaying,
-            _environmentOpen && _environmentTab != EnvironmentTab.Materials, MatchingAtmospherePreset(), _physicsPanelOn, SelectionAnchorState(),
+            _environmentOpen && _environmentTab is not (EnvironmentTab.Materials or EnvironmentTab.Particles), MatchingAtmospherePreset(), _physicsPanelOn, SelectionAnchorState(),
             SelectionLockState(), _guiPreview, HasProject: ProjectRoot is not null, AnimationOn: _animationPanelOn,
             MaterialOn: _environmentOpen && _environmentTab == EnvironmentTab.Materials);
 
@@ -86,13 +86,18 @@ public sealed partial class Renderer
             }
             else
             {
-                StartPlay(input);
-                if (_playMode.IsPlaying)
-                {
-                    ActivateTab(DocumentTabHit.SceneView); // show the scene that is now running
-                }
+                // Immersive Play; Shift+click: Debug Play (the editor stays visible).
+                StartPlayAs(input, PresentationFor(debug: input.ShiftHeld));
             }
 
+            return;
+        }
+
+        // Export Game (left of Play): the same window as Project ▸ Export Game… (refused while playing, with a message).
+        if (_toolbar.TryHitExport(input.MouseX, input.MouseY, _width))
+        {
+            _toolbarConsumedClick = true;
+            OpenExportWindow();
             return;
         }
 
@@ -122,7 +127,7 @@ public sealed partial class Renderer
         if (input.LeftMousePressed && _toolbar.TryHitMenuItem(input.MouseX, input.MouseY, _width, out var item))
         {
             _toolbar.CloseMenu();
-            RunToolbarCommand(item);
+            RunToolbarCommand(item, input);
             return;
         }
 
@@ -214,6 +219,9 @@ public sealed partial class Renderer
             case ToolbarControl.GuiPreview:
                 _toolbar.ToggleMenu(ToolbarMenu.GuiPreview);
                 break;
+            case ToolbarControl.GuiAdd:
+                _toolbar.ToggleMenu(ToolbarMenu.GuiAdd);
+                break;
             case ToolbarControl.AddLight:
                 _toolbar.ToggleMenu(ToolbarMenu.AddLight);
                 break;
@@ -231,10 +239,31 @@ public sealed partial class Renderer
         ResetGizmoHovers();
     }
 
-    private void RunToolbarCommand(ToolbarMenuItem item)
+    private void RunToolbarCommand(ToolbarMenuItem item, InputManager input)
     {
         switch (item.Command)
         {
+            case ToolbarCommand.PlayImmersive:
+                StartPlayAs(input, PresentationForTests ?? PlayPresentation.Immersive);
+                break;
+            case ToolbarCommand.PlayDebug:
+                StartPlayAs(input, PresentationForTests ?? PlayPresentation.Debug);
+                break;
+            case ToolbarCommand.ToggleFullscreenPlay:
+                ToggleFullscreenPlayPreference();
+                break;
+            case ToolbarCommand.OpenAudio:
+                OpenAudioPanel();
+                break;
+            case ToolbarCommand.OpenSprite:
+                OpenSpritePanel();
+                break;
+            case ToolbarCommand.OpenParticles:
+                ShowEnvironmentPanel(EnvironmentTab.Particles, showSceneView: true);
+                break;
+            case ToolbarCommand.ToggleReflectionProbe:
+                ToggleReflectionProbe();
+                break;
             case ToolbarCommand.ChooseSection:
                 SelectToolBenchSection(item.Section);
                 break;
@@ -267,6 +296,40 @@ public sealed partial class Renderer
             case ToolbarCommand.SaveProject:
                 RequestSaveProject();
                 break;
+            case ToolbarCommand.ExportGame:
+                OpenExportWindow();
+                break;
+            case ToolbarCommand.ShowAbout:
+                ShowAbout();
+                break;
+            case ToolbarCommand.BackUpProject:
+                if (ProjectRoot is null)
+                {
+                    _toast.Show("Save the project first: a backup is made of a saved project.");
+                    break;
+                }
+
+                BackUpRequested?.Invoke();
+                break;
+            case ToolbarCommand.OpenWorkspaceLibrary:
+                OpenLibraryWindow();
+                break;
+            case ToolbarCommand.OpenProjectFolder:
+                if (ProjectRoot is null)
+                {
+                    _toast.Show("This world isn't saved as a project yet: it has no folder.");
+                    break;
+                }
+
+                if (!Platform.FolderOpener.TryOpen(ProjectRoot, out var openError))
+                {
+                    _toast.Show($"Couldn't open the folder: {openError}", 5f);
+                }
+
+                break;
+            case ToolbarCommand.WorkspaceSettings:
+                WorkspaceSettingsRequested?.Invoke();
+                break;
             case ToolbarCommand.LeaveToHub:
                 // The project session's leave gate: stops Play, settles unsaved scripts, names or saves the project.
                 LeaveRequested?.Invoke();
@@ -285,6 +348,9 @@ public sealed partial class Renderer
             case ToolbarCommand.SetGuiPreview:
                 SetGuiPreview(item.Preview);
                 break;
+            case ToolbarCommand.AddGuiElement:
+                AddGuiElement(Wisko.Engine.Gui.GuiElementFactory.Create(item.GuiType));
+                break;
             case ToolbarCommand.AddLight:
                 if (_playMode.IsPlaying)
                 {
@@ -294,6 +360,9 @@ public sealed partial class Renderer
 
                 ActivateTab(DocumentTabHit.SceneView);
                 AddLight(item.Light);
+                break;
+            case ToolbarCommand.ToggleStatistics:
+                ToggleStatisticsOverlay();
                 break;
             case ToolbarCommand.OpenPhysics:
                 // A panel, not a section or a tool: the current section, its tools and the active tool stay; Play too.

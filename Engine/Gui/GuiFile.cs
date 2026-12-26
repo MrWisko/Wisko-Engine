@@ -64,7 +64,13 @@ public static class GuiFile
 
     private static readonly JsonDocumentOptions ReadOptions = new() { MaxDepth = JsonMaxDepth };
 
-    public static GuiDocument Load(string path, out GuiLoadReport report)
+    public static GuiDocument Load(string path, out GuiLoadReport report) => Load(path, out report, readOnly: false);
+
+    /// <summary>
+    /// <paramref name="readOnly"/>: never writes next to the file (an exported game's installed content): an
+    /// unreadable or repaired file is not kept aside, and the report says it is not safe to save.
+    /// </summary>
+    public static GuiDocument Load(string path, out GuiLoadReport report, bool readOnly)
     {
         if (!File.Exists(path))
         {
@@ -91,7 +97,7 @@ public static class GuiFile
                     Console.WriteLine($"[UI] {path}: {repair}");
                 }
 
-                var copy = lost ? PreserveAside(path, move: false) : null;
+                var copy = lost && !readOnly ? PreserveAside(path, move: false) : null;
                 report = new GuiLoadReport { Status = GuiLoadStatus.Repaired, Repairs = repairs, PreservedPath = copy };
                 return document;
             }
@@ -103,6 +109,13 @@ public static class GuiFile
         }
 
         // Unreadable: keep the authored file aside (never overwrite it) and start from an empty Canvas.
+        if (readOnly)
+        {
+            Console.WriteLine($"[UI] {path} could not be read ({problem}); starting with an empty Canvas");
+            report = new GuiLoadReport { Status = GuiLoadStatus.Invalid, Problem = problem, SafeToSave = false };
+            return new GuiDocument();
+        }
+
         var preserved = PreserveAside(path, move: true) ?? PreserveAside(path, move: false);
         Console.WriteLine(preserved is null
             ? $"[UI] {path} could not be read ({problem}) and could not be kept aside: UI.json will not be saved this session"
@@ -241,6 +254,9 @@ public static class GuiFile
                 break;
         }
 
+        // Only what differs from the type's defaults (older files stay byte-identical).
+        GuiPropertyRegistry.WriteExtended(writer, element);
+
         if (element.Children.Count > 0)
         {
             writer.WriteStartArray("Children");
@@ -324,16 +340,7 @@ public static class GuiFile
         }
 
         var typeName = String(item, "Type", null);
-        GuiElement? element = typeName is not null && Enum.TryParse<GuiElementType>(typeName, ignoreCase: false, out var type) && Enum.IsDefined(type)
-            ? type switch
-            {
-                GuiElementType.Frame => new GuiFrame(),
-                GuiElementType.Text => new GuiText(),
-                GuiElementType.Image => new GuiImage(),
-                GuiElementType.TextBox => new GuiTextBox(),
-                _ => new GuiButton()
-            }
-            : null;
+        GuiElement? element = GuiElementFactory.TryParse(typeName, out var type) ? GuiElementFactory.Create(type) : null;
         if (element is null)
         {
             context.Repairs.Add($"'{label}' has unknown Type \"{typeName ?? "(missing)"}\"; it and its children left out");
@@ -381,6 +388,12 @@ public static class GuiFile
                 box.FontSize = FontSize(item, box.FontSize, label, repairs);
                 box.ClearOnSubmit = Bool(item, "ClearOnSubmit", box.ClearOnSubmit, label, repairs);
                 break;
+        }
+
+        GuiPropertyRegistry.ReadExtended(item, element, label, repairs);
+        if (element is GuiTextBox { MultiLine: true } multiLine && String(item, "Text", null) is { } lines)
+        {
+            multiLine.Text = lines; // read again now that MultiLine keeps its line breaks
         }
 
         var children = new List<GuiElement>();
@@ -521,8 +534,8 @@ public static class GuiFile
             : Repaired(repairs, label, name, fallback);
 
     // Keeps the original file under a name not in use yet (UI.json.invalid, UI.json.invalid.2, ...): renamed (move) or
-    // copied. Null when that failed.
-    private static string? PreserveAside(string path, bool move)
+    // copied. Null when that failed. The editor keeps an unreadable Atmosphere.json or Graphics.json the same way.
+    internal static string? PreserveAside(string path, bool move)
     {
         try
         {
@@ -545,7 +558,7 @@ public static class GuiFile
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Console.WriteLine($"[UI] Could not keep {path} aside: {ex.Message}");
+            Console.WriteLine($"[Project] Could not keep {path} aside: {ex.Message}");
             return null;
         }
     }

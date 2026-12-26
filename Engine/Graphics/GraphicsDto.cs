@@ -31,6 +31,9 @@ internal sealed class SurfaceMaterialDto
     public MaterialTexturesDto? Textures { get; set; }
     public string? UvMode { get; set; }
     public float[]? UvScale { get; set; }
+
+    /// <summary>Wisko 1.0.0 (optional, additive): texture offset [x, y] in repeats; absent = [0, 0].</summary>
+    public float[]? UvOffset { get; set; }
 }
 
 internal sealed class MaterialTexturesDto
@@ -109,7 +112,8 @@ internal static class GraphicsDto
             ReceiveShadows = m.ReceiveShadows ? null : false,
             Textures = m.HasAnyTexture ? textures : null,
             UvMode = m.UvMode == d.UvMode ? null : m.UvMode.ToString(),
-            UvScale = m.UvScaleX.Equals(d.UvScaleX) && m.UvScaleY.Equals(d.UvScaleY) ? null : [m.UvScaleX, m.UvScaleY]
+            UvScale = m.UvScaleX.Equals(d.UvScaleX) && m.UvScaleY.Equals(d.UvScaleY) ? null : [m.UvScaleX, m.UvScaleY],
+            UvOffset = m.UvOffsetX.Equals(d.UvOffsetX) && m.UvOffsetY.Equals(d.UvOffsetY) ? null : [m.UvOffsetX, m.UvOffsetY]
         };
     }
 
@@ -149,7 +153,9 @@ internal static class GraphicsDto
             EmissiveTexture = dto.Textures?.Emissive,
             UvMode = ParseEnum(dto.UvMode, d.UvMode),
             UvScaleX = dto.UvScale is { Length: 2 } ? dto.UvScale[0] : d.UvScaleX,
-            UvScaleY = dto.UvScale is { Length: 2 } ? dto.UvScale[1] : d.UvScaleY
+            UvScaleY = dto.UvScale is { Length: 2 } ? dto.UvScale[1] : d.UvScaleY,
+            UvOffsetX = dto.UvOffset is { Length: 2 } ? dto.UvOffset[0] : d.UvOffsetX,
+            UvOffsetY = dto.UvOffset is { Length: 2 } ? dto.UvOffset[1] : d.UvOffsetY
         }.Sanitized();
         return material == d ? null : material;
     }

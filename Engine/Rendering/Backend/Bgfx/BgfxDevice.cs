@@ -19,7 +19,9 @@ internal sealed unsafe class BgfxDevice : IDisposable
     /// </summary>
     public const uint TransientVertexBufferBytes = 16u << 20;
 
-    private const uint ResetFlags = (uint)BgfxNative.ResetFlags.Vsync;
+    // Vsync; and maximum anisotropy for the samplers that ask for it (only the Universal renderer's material textures do:
+    // Classic's samplers do not, so they are unchanged).
+    private const uint ResetFlags = (uint)(BgfxNative.ResetFlags.Vsync | BgfxNative.ResetFlags.Maxanisotropy);
 
     // The main swap chain's per-surface flags (its MSAA), passed explicitly on every reset so a resize keeps them.
     private uint _swapChainFlags;
@@ -88,6 +90,9 @@ internal sealed unsafe class BgfxDevice : IDisposable
         init.swapChain.flags = _swapChainFlags = SwapChainFlagsFor(msaaSamples); // every Apple Silicon GPU supports 2x and 4x
         init.reset = ResetFlags;
         init.limits.maxTransientVbSize = TransientVertexBufferBytes;
+        // A fatal bgfx error (a Metal shader or pipeline failure, a lost device) is logged and ends the app cleanly
+        // instead of abort() without a word (BgfxCallback).
+        init.callback = BgfxCallback.Interface;
 
         if (!BgfxNative.init(&init))
         {

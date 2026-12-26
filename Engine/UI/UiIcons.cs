@@ -17,6 +17,39 @@ internal static class UiIcons
         FillCircle(ui, cx, cy, 3f, color);
     }
 
+    // "i" in a ring (About Wisko). The ring hole is filled with the background color behind the icon.
+    public static void DrawInfo(IUiRenderer ui, float cx, float cy, Vector3 color, Vector3 background)
+    {
+        FillCircle(ui, cx, cy, 10f, color);
+        FillCircle(ui, cx, cy, 8f, background);
+        var x = MathF.Round(cx) - 1f;
+        var y = MathF.Round(cy);
+        ui.DrawRect(x, y - 6f, 2f, 2f, color);
+        ui.DrawRect(x, y - 2f, 2f, 8f, color);
+    }
+
+    // Export Game: an arrow rising out of an open tray (the game leaves the editor); size = height.
+    public static void DrawExport(IUiRenderer ui, float cx, float cy, float size, Vector3 color)
+    {
+        const float thickness = 2f;
+        const float step = 0.5f;
+        var half = MathF.Round(size * 0.5f);
+        var left = MathF.Round(cx - half);
+        var top = MathF.Round(cy - half);
+        var bottom = MathF.Round(cy + half);
+        var sides = MathF.Round(size * 0.42f);
+        ui.DrawRect(left, bottom - thickness, half * 2f, thickness, color);
+        ui.DrawRect(left, bottom - sides, thickness, sides, color);
+        ui.DrawRect(left + half * 2f - thickness, bottom - sides, thickness, sides, color);
+        ui.DrawRect(MathF.Round(cx) - thickness * 0.5f, top + 1f, thickness, MathF.Round(size * 0.7f), color);
+        var head = size * 0.34f;
+        for (var i = 0f; i <= head; i += step)
+        {
+            ui.DrawRect(cx - i - thickness * 0.5f, top + i, thickness, thickness, color);
+            ui.DrawRect(cx + i - thickness * 0.5f, top + i, thickness, thickness, color);
+        }
+    }
+
     // Sheet of paper with three text lines.
     public static void DrawHistory(IUiRenderer ui, float cx, float cy, Vector3 color)
     {

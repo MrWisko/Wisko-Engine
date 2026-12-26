@@ -32,7 +32,7 @@ internal static class ScriptGraphics
         "Preset", "Shading", "Tint", "Metallic", "Roughness", "Opacity", "AlphaMode", "AlphaCutoff", "EmissiveColor", "EmissiveIntensity",
         "NormalStrength", "OcclusionStrength", "ToonBands", "Outline", "OutlineColor", "OutlineThickness", "FlatShading", "DoubleSided",
         "CastShadows", "ReceiveShadows", "BaseColorTexture", "NormalTexture", "MetallicRoughnessTexture", "OcclusionTexture",
-        "EmissiveTexture", "UvMode", "UvScaleX", "UvScaleY"
+        "EmissiveTexture", "UvMode", "UvScaleX", "UvScaleY", "UvOffsetX", "UvOffsetY"
     ];
 
     public static readonly IReadOnlyList<string> LightKeys = ["Type", "Enabled", "Color", "Intensity", "Range", "Angle", "InnerAngle", "CastShadows"];
@@ -46,15 +46,84 @@ internal static class ScriptGraphics
     // ---------------------------------------------------------------------------------------------- object.Material
 
     /// <summary>The material scripts see: a primitive's own, else a model's first material (its own or as imported).</summary>
-    public static SurfaceMaterial MaterialOf(Part part) =>
+    public static SurfaceMaterial MaterialOf(Part part) => MaterialOf(part, null);
+
+    /// <summary>
+    /// One material slot (0-based) as scripts see it: a model's slot (its own version or as imported); a primitive has
+    /// one slot. Null: the object's Material (a model's first slot).
+    /// </summary>
+    public static SurfaceMaterial MaterialOf(Part part, int? slot) =>
         part.Model?.Asset is { } asset
-            ? part.ModelMaterials?.Get(0) ?? MaterialResolver.ImportedAsSurface(asset, 0, null)
+            ? part.ModelMaterials?.Get(slot ?? 0) ?? MaterialResolver.ImportedAsSurface(asset, slot ?? 0, null)
             : part.Material ?? SurfaceMaterial.Default;
 
-    public static object? GetMaterial(Part part, string key, out string? error)
+    /// <summary>Material slots: a model's materials (at least one), a primitive's one.</summary>
+    public static int SlotCount(Part part) =>
+        part.Model?.Asset is { } asset ? global::System.Math.Max(1, asset.Model.Materials.Count) : 1;
+
+    /// <summary>The slots' names in order (as the editor shows them: unnamed ones are "Material N").</summary>
+    public static IReadOnlyList<string> SlotNames(Part part)
+    {
+        if (part.Model?.Asset is not { } asset || asset.Model.Materials.Count == 0)
+        {
+            return ["Material 1"];
+        }
+
+        return asset.Model.Materials.Select((m, i) => string.IsNullOrWhiteSpace(m.Name) ? $"Material {i + 1}" : m.Name).ToList();
+    }
+
+    /// <summary>
+    /// A script's slot (a number from 1, or a material name, exact first, then ignoring case) as a 0-based index;
+    /// null with a message naming what exists when there is no such slot.
+    /// </summary>
+    public static int? ResolveSlot(Part part, object? slot, out string? error)
     {
         error = null;
-        var m = MaterialOf(part);
+        var count = SlotCount(part);
+        switch (slot)
+        {
+            case double number when double.IsFinite(number) && number == global::System.Math.Floor(number):
+                if (number >= 1 && number <= count)
+                {
+                    return (int)number - 1;
+                }
+
+                error = $"'{part.Name}' has no material slot {number.ToString(CultureInfo.InvariantCulture)} (slots 1 to {count})";
+                return null;
+            case long integer:
+                return ResolveSlot(part, (double)integer, out error);
+            case string name:
+                var names = SlotNames(part);
+                for (var i = 0; i < names.Count; i++)
+                {
+                    if (string.Equals(names[i], name, StringComparison.Ordinal))
+                    {
+                        return i;
+                    }
+                }
+
+                for (var i = 0; i < names.Count; i++)
+                {
+                    if (string.Equals(names[i], name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return i;
+                    }
+                }
+
+                error = $"'{part.Name}' has no material named \"{name}\" (materials: {string.Join(", ", names.Select(n => $"\"{n}\""))})";
+                return null;
+            default:
+                error = "a material slot is a number (1, 2, ...) or a material name";
+                return null;
+        }
+    }
+
+    public static object? GetMaterial(Part part, string key, out string? error) => GetMaterial(part, key, null, out error);
+
+    public static object? GetMaterial(Part part, string key, int? slot, out string? error)
+    {
+        error = null;
+        var m = MaterialOf(part, slot);
         return key switch
         {
             "Preset" => MaterialPresets.All.FirstOrDefault(p => p.Apply(m, part.Color) == m)?.Name ?? "Custom",
@@ -85,15 +154,19 @@ internal static class ScriptGraphics
             "UvMode" => m.UvMode.ToString(),
             "UvScaleX" => (double)m.UvScaleX,
             "UvScaleY" => (double)m.UvScaleY,
+            "UvOffsetX" => (double)m.UvOffsetX,
+            "UvOffsetY" => (double)m.UvOffsetY,
             _ => Invalid("Material", key, out error)
         };
     }
 
-    public static string? SetMaterial(Part part, string key, object? value)
+    public static string? SetMaterial(Part part, string key, object? value) => SetMaterial(part, key, value, null);
+
+    public static string? SetMaterial(Part part, string key, object? value, int? slot)
     {
         if (key == "Preset")
         {
-            return value is string name ? ApplyPreset(part, name) : "Material.Preset must be a preset name (a string)";
+            return value is string name ? ApplyPreset(part, name, slot) : "Material.Preset must be a preset name (a string)";
         }
 
         string? error = null;
@@ -116,6 +189,8 @@ internal static class ScriptGraphics
             "OutlineThickness" => Number(value, "Material.OutlineThickness", 0.005f, 2f, ref error) is { } v ? m => m with { OutlineThickness = v } : null,
             "UvScaleX" => Number(value, "Material.UvScaleX", 0.01f, 1000f, ref error) is { } v ? m => m with { UvScaleX = v } : null,
             "UvScaleY" => Number(value, "Material.UvScaleY", 0.01f, 1000f, ref error) is { } v ? m => m with { UvScaleY = v } : null,
+            "UvOffsetX" => Number(value, "Material.UvOffsetX", -10000f, 10000f, ref error) is { } v ? m => m with { UvOffsetX = v } : null,
+            "UvOffsetY" => Number(value, "Material.UvOffsetY", -10000f, 10000f, ref error) is { } v ? m => m with { UvOffsetY = v } : null,
             "Outline" => Flag(value, "Material.Outline", ref error) is { } b ? m => m with { Outline = b } : null,
             "FlatShading" => Flag(value, "Material.FlatShading", ref error) is { } b ? m => m with { FlatShading = b } : null,
             "DoubleSided" => Flag(value, "Material.DoubleSided", ref error) is { } b ? m => m with { DoubleSided = b } : null,
@@ -131,31 +206,49 @@ internal static class ScriptGraphics
             return error ?? $"{key} is not a valid member of Material";
         }
 
-        EditMaterial(part, change);
+        EditMaterial(part, change, slot);
         return null;
     }
 
     /// <summary>Material:ApplyPreset(name): one of the editor's presets (keeps colour, textures and UVs).</summary>
-    public static string? ApplyPreset(Part part, string name)
+    public static string? ApplyPreset(Part part, string name, int? slot = null)
     {
         if (MaterialPresets.Find(name) is not { } preset)
         {
             return $"No material preset \"{name}\" (presets: {string.Join(", ", MaterialPresets.All.Select(p => p.Name))})";
         }
 
-        EditMaterial(part, m => preset.Apply(m, part.Color));
+        EditMaterial(part, m => preset.Apply(m, part.Color), slot);
         return null;
     }
 
-    /// <summary>Material:Reset(): a primitive's default material, a model's imported materials.</summary>
-    public static void ResetMaterial(Part part)
+    /// <summary>
+    /// Material:Reset(): a primitive's default material, a model's imported materials; on one slot of a model, only that
+    /// slot goes back to its imported material.
+    /// </summary>
+    public static void ResetMaterial(Part part, int? slot = null)
     {
+        if (slot is { } index && part.Model?.Asset is not null)
+        {
+            var remaining = part.ModelMaterials?.With(index, null);
+            part.ModelMaterials = remaining is { Count: > 0 } ? remaining : null;
+            return;
+        }
+
         part.Material = null;
         part.ModelMaterials = null;
     }
 
-    private static void EditMaterial(Part part, Func<SurfaceMaterial, SurfaceMaterial> change)
+    // slot null: every material of a model (object.Material), or a primitive's; a slot: only that one.
+    private static void EditMaterial(Part part, Func<SurfaceMaterial, SurfaceMaterial> change, int? slot = null)
     {
+        if (part.Model?.Asset is { } slotAsset && slot is { } only)
+        {
+            var current = part.ModelMaterials?.Get(only) ?? MaterialResolver.ImportedAsSurface(slotAsset, only, null);
+            part.ModelMaterials = (part.ModelMaterials ?? MaterialOverrideSet.Empty).With(only, change(current).Sanitized());
+            return;
+        }
+
         if (part.Model?.Asset is { } asset)
         {
             var overrides = part.ModelMaterials ?? MaterialOverrideSet.Empty;
@@ -255,6 +348,35 @@ internal static class ScriptGraphics
     }
 
     // ---------------------------------------------------------------------------------------------- Graphics
+
+    /// <summary>
+    /// Graphics.Stats: the latest rendered frame's statistics as key/value pairs. Available is false (and every
+    /// measurement nil) before a frame was rendered or when nothing renders (headless); a value the renderer cannot
+    /// measure (Classic draw calls, Metal GPU time) is nil, never 0. Averages are over the last 60 frames.
+    /// </summary>
+    public static List<(string Key, object? Value)> StatsValues(RenderFrameStatistics? s)
+    {
+        var values = new List<(string, object?)>
+        {
+            ("Available", s is not null),
+            ("Renderer", s?.Renderer ?? "None"),
+            ("Backend", s?.Backend ?? string.Empty),
+            ("Frame", s is null ? null : s.Frame),
+        };
+        foreach (var (key, unit) in RenderStatistics.Keys)
+        {
+            var value = s is null ? null : RenderStatistics.Value(s, key);
+            values.Add((key, value is { } v ? (unit == "ms" ? v : (object)(long)v) : null));
+        }
+
+        values.Add(("AverageFrameCpuMs", s is null ? null : RenderStatistics.Average("FrameCpuMs")));
+        values.Add(("AverageGpuMs", s is null ? null : RenderStatistics.Average("GpuMs")));
+        values.Add(("AverageDrawCalls", s is null ? null : RenderStatistics.Average("DrawCalls")));
+        return values;
+    }
+
+    /// <summary>Every key of Graphics.Stats (for the API catalog and tests).</summary>
+    public static IReadOnlyList<string> StatsKeys => StatsValues(null).Select(v => v.Key).ToList();
 
     public static object? GetSetting(GraphicsSettings s, string key, out string? error)
     {

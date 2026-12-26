@@ -1,21 +1,26 @@
 ; Wisko for Windows: the Inno Setup 6 script for the installer (Wisko-<version>-win-x64-setup.exe).
 ;
-; Built by scripts\build-windows-app.ps1 -Package, which publishes the app (dist\Wisko), makes the example projects
-; (dist\Examples) and passes their folders here:
-;   ISCC.exe /DAppVersion=0.1.0 /DSourceDir=<dist\Wisko> /DExamplesDir=<dist\Examples> /DOutputDir=<dist>
+; Built by scripts\build-windows-app.ps1 -Package, which publishes the app (dist\Wisko, with its built-in project
+; templates in Templates\) and passes its folder here:
+;   ISCC.exe /DAppVersion=0.1.0 /DSourceDir=<dist\Wisko> /DOutputDir=<dist>
 ;            /DIconFile=<branding\AppIcon\Wisko-AppIcon.ico> /DWizardImages=<branding\Installer\Wisko-WizardImage-*.png>
 ;            /DWizardSmallImages=<branding\Installer\Wisko-WizardSmallImage-*.png> packaging\windows\Wisko.iss
 ;
 ; What it does (see packaging\windows\README.md for the reasons and the test procedure):
 ; - installs for the current user by default (%LOCALAPPDATA%\Programs\Wisko, no administrator rights); "Install for all
 ;   users" (Program Files) is offered on the first page;
-; - Start menu entry; desktop shortcut only when chosen; optionally copies the example projects into the projects
-;   folder Wisko uses (%USERPROFILE%\Documents\Wisko\Projects), never replacing a folder that already exists;
+; - Start menu entry; desktop shortcut only when chosen. The example projects ship as built-in templates inside the
+;   program folder ({app}\Templates; the Hub's New World > More Templates makes projects from them). Setup never writes
+;   into Documents or a workspace: Wisko asks where the workspace goes when it first starts (Workspace V1);
 ; - an upgrade (same AppId) installs over the previous version in the same folder, removing the previous version's
 ;   program files first; projects, History, preferences and logs are never touched;
-; - uninstalling removes the program folder only. Projects (Documents\Wisko), History and %LOCALAPPDATA%\Wisko
-;   (preferences, logs) stay, and so do example projects that were copied into the projects folder;
-; - while Wisko.exe in the folder runs, setup and the uninstaller refuse before changing anything.
+; - uninstalling removes the program folder only. Workspaces and everything in them (projects, reusable assets, exports,
+;   backups, templates), History and %LOCALAPPDATA%\Wisko (preferences, the workspace choice, logs) stay, and so do
+;   example projects an earlier setup copied into Documents\Wisko\Projects;
+; - while Wisko.exe in the folder runs, setup and the uninstaller refuse before changing anything;
+; - a development version (a pre-release label, such as 1.0.0-dev) gets Windows' numeric file version without the label,
+;   and never replaces an installed release of Wisko: it refuses before changing anything (scripts\build-windows-app.ps1
+;   -Install refuses the same). It installs on a computer without a release, or over another development version.
 ;
 ; Branding: the setup icon is /DIconFile and the uninstall icon is Wisko.exe's own (Game\Wisko.Editor.csproj
 ; ApplicationIcon); the wizard images are /DWizardImages (the Finished page) and /DWizardSmallImages (the other pages),
@@ -24,11 +29,17 @@
 #ifndef AppVersion
   #error Define AppVersion (build with scripts\build-windows-app.ps1 -Package)
 #endif
+; Windows' file and product versions (VersionInfoVersion, VersionInfoProductVersion) take numbers only: a development
+; version's are its version without the pre-release label (1.0.0-dev -> 1.0.0.0), and the product version as text keeps
+; it, as everything people see does (the Apps list, the setup's pages and file name). A release is unchanged.
+#if Pos("-", AppVersion) > 0
+  #define NumericVersion Copy(AppVersion, 1, Pos("-", AppVersion) - 1)
+  #define PreRelease
+#else
+  #define NumericVersion AppVersion
+#endif
 #ifndef SourceDir
   #error Define SourceDir: the published app folder (dist\Wisko)
-#endif
-#ifndef ExamplesDir
-  #error Define ExamplesDir: the example projects (dist\Examples)
 #endif
 #ifndef OutputDir
   #define OutputDir "."
@@ -44,8 +55,8 @@
 #endif
 
 ; /DInstallerTest makes an isolated test build (packaging\windows\README.md, "Testing the installer"): another AppId
-; and name, so a test install never meets a real Wisko installation, its shortcuts or its Apps entry; and the example
-; projects go to /DTestProjectsFolder instead of the person's projects folder. Release builds never define it.
+; and name, so a test install never meets a real Wisko installation, its shortcuts or its Apps entry. Release builds
+; never define it.
 ; /DInstallerTestNoVcRuntime (test builds only) makes setup act as if the Visual C++ runtime were missing.
 #ifdef InstallerTestNoVcRuntime
   #ifndef InstallerTest
@@ -53,15 +64,13 @@
   #endif
 #endif
 #ifdef InstallerTest
-  #ifndef TestProjectsFolder
-    #error An installer test build needs TestProjectsFolder
-  #endif
-  #define AppIdValue "{{6E0B4F51-9C2A-4B7E-8D35-0F6A1C9E2B74}"
+  #define AppGuid "6E0B4F51-9C2A-4B7E-8D35-0F6A1C9E2B74"
   #define AppDisplayName "Wisko Installer Test"
 #else
-  #define AppIdValue "{{1F1F2E25-3D43-4D51-A531-87DB5CD0F33A}"
+  #define AppGuid "1F1F2E25-3D43-4D51-A531-87DB5CD0F33A"
   #define AppDisplayName "Wisko"
 #endif
+#define AppIdValue "{{" + AppGuid + "}"
 
 [Setup]
 ; Never change the release AppId: it is how an upgrade finds the installed Wisko.
@@ -71,9 +80,13 @@ AppVersion={#AppVersion}
 AppVerName={#AppDisplayName} {#AppVersion}
 AppPublisher=Wisko Industry Development
 AppCopyright=Copyright 2026 Wisko Industry Development
-VersionInfoVersion={#AppVersion}.0
+VersionInfoVersion={#NumericVersion}.0
 VersionInfoProductName=Wisko Engine
-VersionInfoProductVersion={#AppVersion}
+VersionInfoProductVersion={#NumericVersion}
+#ifdef PreRelease
+; The product version as text, with the label (Windows shows it in the setup file's properties).
+VersionInfoProductTextVersion={#AppVersion}
+#endif
 VersionInfoDescription=Wisko Engine {#AppVersion} setup
 VersionInfoCopyright=Copyright 2026 Wisko Industry Development
 DefaultDirName={autopf}\{#AppDisplayName}
@@ -114,7 +127,6 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "examples"; Description: "Copy the example projects into Documents\Wisko\Projects (existing projects are never changed)"; GroupDescription: "Example projects:"
 
 [InstallDelete]
 ; An upgrade first removes the previous version's program files (only file types Wisko itself installs here, so a
@@ -130,11 +142,25 @@ Type: files; Name: "{app}\*.txt"; Check: WasWiskoFolder
 Type: files; Name: "{app}\*.md"; Check: WasWiskoFolder
 Type: filesandordirs; Name: "{app}\runtimes"; Check: WasWiskoFolder
 Type: filesandordirs; Name: "{app}\licenses"; Check: WasWiskoFolder
+; Earlier versions' example projects in the program folder (now the built-in templates), and the templates, which every
+; update replaces whole (a developer's own templates live in their workspace, never here).
 Type: filesandordirs; Name: "{app}\Examples"; Check: WasWiskoFolder
+Type: filesandordirs; Name: "{app}\Templates"; Check: WasWiskoFolder
+; Game Export V1: the player runtime Export Game copies into exported games (replaced whole by every update).
+Type: filesandordirs; Name: "{app}\PlayerRuntime"; Check: WasWiskoFolder
 
 [Files]
+; The app with its built-in project templates ({#SourceDir}\Templates -> {app}\Templates).
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#ExamplesDir}\*"; DestDir: "{app}\Examples"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifdef VcRuntimeDir
+; Microsoft's Visual C++ runtime DLLs (from Visual Studio's redistributable files, Microsoft.VC14x.CRT), next to
+; Wisko.exe, only on a computer whose Windows lacks runtime 14.44 or later: Wisko then needs no separate download and
+; no administrator rights. A computer that has the runtime keeps using Windows' own. An upgrade removes them first
+; ([InstallDelete] {app}\*.dll), so a later check decides again.
+Source: "{#VcRuntimeDir}\msvcp140.dll"; DestDir: "{app}"; Flags: ignoreversion; Check: InstallBundledVisualCpp
+Source: "{#VcRuntimeDir}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion; Check: InstallBundledVisualCpp
+Source: "{#VcRuntimeDir}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion; Check: InstallBundledVisualCpp
+#endif
 
 [Icons]
 Name: "{autoprograms}\{#AppDisplayName}"; Filename: "{app}\Wisko.exe"; WorkingDir: "{app}"; Comment: "Wisko game engine editor"
@@ -186,12 +212,29 @@ begin
   end;
 end;
 
+// Whether setup puts its bundled Visual C++ runtime DLLs next to Wisko.exe: only when Windows' own is missing or
+// older than Wisko needs (and only in a build that bundles them, /DVcRuntimeDir).
+function InstallBundledVisualCpp(): Boolean;
+begin
+#ifdef VcRuntimeDir
+  Result := VisualCppRuntimeVersion() < VisualCppRequired;
+#else
+  Result := False;
+#endif
+end;
+
 // Wisko installs and runs without the runtime; only model import and file dialogs need it. Setup never downloads or
-// installs it: it says what is missing and names Microsoft's download.
+// installs Microsoft's redistributable package: a build that bundles the runtime DLLs puts them next to Wisko.exe when
+// Windows lacks them; otherwise setup says what is missing and names Microsoft's download.
 procedure CheckVisualCppRuntime();
 var
   Version: Integer;
 begin
+  if InstallBundledVisualCpp() then
+  begin
+    Log('Microsoft Visual C++ runtime: Windows lacks 14.44 or later; the bundled runtime DLLs were installed next to Wisko.exe');
+    Exit;
+  end;
   Version := VisualCppRuntimeVersion();
   if Version >= VisualCppRequired then
   begin
@@ -257,6 +300,40 @@ begin
     Result := 'Wisko is running from ' + ExpandConstant('{app}') + '. Close it (save your work first), then run setup again. Nothing has been changed.';
 end;
 
+#ifdef PreRelease
+// The version of the release of this Wisko (this AppId) installed for this user or for all users, or '' when none is
+// (no installation, or a development version).
+function InstalledReleaseVersion(): String;
+var
+  Key, Version: String;
+begin
+  Result := '';
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + '{' + '{#AppGuid}' + '}_is1';
+  if not RegQueryStringValue(HKCU, Key, 'DisplayVersion', Version) then
+    if not RegQueryStringValue(HKLM64, Key, 'DisplayVersion', Version) then
+      if not RegQueryStringValue(HKLM32, Key, 'DisplayVersion', Version) then
+        Exit;
+  if (Version <> '') and (Pos('-', Version) = 0) then
+    Result := Version;
+end;
+
+// A development version never replaces an installed release: before any page, and before anything changes.
+function InitializeSetup(): Boolean;
+var
+  Release: String;
+begin
+  Result := True;
+  Release := InstalledReleaseVersion();
+  if Release = '' then
+    Exit;
+  Log('{#AppDisplayName} ' + Release + ' (a release) is installed: this development version ({#AppVersion}) does not replace it. Nothing has been changed.');
+  SuppressibleMsgBox('This is a development version of {#AppDisplayName} ({#AppVersion}). It does not replace the installed release, {#AppDisplayName} ' + Release + '.'
+    + #13#10#13#10 + 'Nothing has been changed. A development version installs on a computer without a release of {#AppDisplayName}, or over another development version.',
+    mbError, MB_OK, IDOK);
+  Result := False;
+end;
+#endif
+
 function InitializeUninstall(): Boolean;
 begin
   Result := not WiskoIsRunning();
@@ -264,93 +341,8 @@ begin
     SuppressibleMsgBox('Wisko is running from ' + ExpandConstant('{app}') + '. Close it (save your work first), then uninstall again. Nothing has been changed.', mbError, MB_OK, IDOK);
 end;
 
-// The folder Wisko opens by default: %USERPROFILE%\Documents\Wisko\Projects taken literally, exactly as Wisko does
-// (not a Documents folder that Windows redirects, for example to OneDrive).
-function ProjectsFolder(): String;
-begin
-#ifdef InstallerTest
-  Result := '{#TestProjectsFolder}';
-#else
-  Result := ExpandConstant('{%USERPROFILE}') + '\Documents\Wisko\Projects';
-#endif
-end;
-
-function CopyFolder(const Source, Target: String): Boolean;
-var
-  Find: TFindRec;
-begin
-  Result := ForceDirectories(Target);
-  if not Result then
-    Exit;
-  if FindFirst(Source + '\*', Find) then
-  begin
-    try
-      repeat
-        if (Find.Name <> '.') and (Find.Name <> '..') then
-        begin
-          if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-            Result := CopyFolder(Source + '\' + Find.Name, Target + '\' + Find.Name) and Result
-          else
-            Result := CopyFile(Source + '\' + Find.Name, Target + '\' + Find.Name, True) and Result;
-        end;
-      until not FindNext(Find);
-    finally
-      FindClose(Find);
-    end;
-  end;
-end;
-
-// Each example project is copied to a hidden temporary folder and only then renamed into place, so an interrupted copy
-// never appears as a project. A folder that already has the project's name (the person's own project, or an earlier
-// copy) is never changed.
-procedure CopyExampleProjects();
-var
-  Find: TFindRec;
-  Examples, Projects, Name, Staging: String;
-begin
-  Examples := ExpandConstant('{app}\Examples');
-  Projects := ProjectsFolder();
-  if not ForceDirectories(Projects) then
-  begin
-    Log('Could not create the projects folder ' + Projects + '; no example project was copied');
-    Exit;
-  end;
-  if FindFirst(Examples + '\*', Find) then
-  begin
-    try
-      repeat
-        Name := Find.Name;
-        if (Name <> '.') and (Name <> '..') and ((Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) then
-        begin
-          if DirExists(Projects + '\' + Name) then
-            Log('Example project left as it is (a folder of that name exists): ' + Name)
-          else
-          begin
-            Staging := Projects + '\.wisko-example-copy';
-            if DirExists(Staging) then
-              DelTree(Staging, True, True, True);
-            if CopyFolder(Examples + '\' + Name, Staging) and RenameFile(Staging, Projects + '\' + Name) then
-              Log('Example project copied: ' + Name)
-            else
-            begin
-              DelTree(Staging, True, True, True);
-              Log('Example project could not be copied: ' + Name);
-            end;
-          end;
-        end;
-      until not FindNext(Find);
-    finally
-      FindClose(Find);
-    end;
-  end;
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
-  begin
-    if WizardIsTaskSelected('examples') then
-      CopyExampleProjects();
     CheckVisualCppRuntime();
-  end;
 end;

@@ -13,16 +13,17 @@ namespace Wisko.Engine.Gameplay;
 /// <para>Frame order: <see cref="BeginFrame"/> before any script runs (clock, expired debug lines, the view back to the
 /// gameplay camera), <see cref="EndFrame"/> after LateUpdate (particles, then the shown camera).</para>
 /// </summary>
-public sealed class GameplaySession : IDisposable
+public sealed partial class GameplaySession : IDisposable
 {
     public const double MaxTimeScale = 100d;
 
     private readonly System.Diagnostics.Stopwatch _realClock = System.Diagnostics.Stopwatch.StartNew();
     private bool _disposed;
 
-    public GameplaySession(string? projectRoot = null)
+    public GameplaySession(string? projectRoot = null, string? savesFolder = null)
     {
-        Saves = new SaveStore(projectRoot);
+        // An exported game saves in the player's folder; the editor in the project's Saves folder.
+        Saves = savesFolder is null ? new SaveStore(projectRoot) : SaveStore.InFolder(savesFolder);
         Chat = new ChatService(clock: () => RealTime);
     }
 
@@ -105,6 +106,7 @@ public sealed class GameplaySession : IDisposable
 
         Cameras.Clear(view);
         Particles.Clear();
+        _partEmitters.Clear();
         Debug.Clear();
         Chat.Clear();
     }

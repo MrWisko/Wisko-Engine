@@ -60,6 +60,13 @@ uniform samplerCube uEnvironment;   // prefiltered sky, roughness in the mip lev
 uniform float uEnvironmentMaxLod;
 uniform float uReflectionIntensity;
 uniform float uDielectricReflection; // rough non-metals: the sky reflection in proportion to the ambient light (0.2-1)
+// Wisko 1.0.0: a reflection probe around this surface (uEnvironment then holds the probe's capture of the scene):
+// reflections are projected onto the probe's box, so nearby walls and objects appear where they are.
+uniform int uProbeOn;
+uniform vec3 uProbeBoxMin;
+uniform vec3 uProbeBoxMax;
+uniform vec3 uProbePosition;
+uniform float uProbeIntensity;
 uniform sampler2D uBrdfLut;
 uniform sampler2D uAmbientOcclusion;
 uniform int uAmbientOcclusionOn;
@@ -198,81 +205,7 @@ float pointShadow(int slot, vec3 worldPos, vec3 normal, vec3 lightPos, float ran
     return slot == 0 ? texture(uPointShadow0, vec4(fromLight, reference)) : texture(uPointShadow1, vec4(fromLight, reference));
 }
 
-// GGX / Smith height-correlated / Schlick (Filament's formulation).
-float distributionGgx(float nh, float a)
-{
-    float a2 = a * a;
-    float d = nh * nh * (a2 - 1.0) + 1.0;
-    return a2 / max(PI * d * d, 1e-7);
-}
-
-float visibilitySmith(float nv, float nl, float a)
-{
-    float a2 = a * a;
-    float gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
-    float gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
-    return 0.5 / max(gv + gl, 1e-6);
-}
-
-vec3 fresnelSchlick(vec3 f0, float vh)
-{
-    return f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-}
-
-struct Surface
-{
-    vec3 albedo;
-    float metallic;
-    float roughness;
-    vec3 n;
-    vec3 v;
-    vec3 f0;
-    int mode;
-    float bands;
-};
-
-// Light arriving from direction l with radiance (already attenuated and shadowed) -> light leaving towards the eye.
-vec3 shade(Surface s, vec3 l, vec3 radiance)
-{
-    float nl = dot(s.n, l);
-    if (s.mode == 3)
-    {
-        // Toon: hard bands of the diffuse term, plus a crisp highlight for smooth materials.
-        // Band edges are anti-aliased over about one pixel.
-        float lit = clamp(nl, 0.0, 1.0);
-        float bands = max(s.bands, 2.0);
-        float x = lit * bands;
-        float whole = floor(x);
-        float w = max(fwidth(x), 1e-4);
-        float stepped = (whole + smoothstep(0.5 - w, 0.5 + w, x - whole)) / bands;
-        vec3 h = normalize(l + s.v);
-        float highlight = step(0.92 + 0.07 * s.roughness, dot(s.n, h)) * (1.0 - s.roughness) * step(0.0, nl);
-        return (s.albedo * stepped + vec3(highlight) * 0.6) * radiance;
-    }
-
-    nl = clamp(nl, 0.0, 1.0);
-    if (nl <= 0.0)
-    {
-        return vec3(0.0);
-    }
-
-    vec3 h = normalize(l + s.v);
-    float nh = clamp(dot(s.n, h), 0.0, 1.0);
-    float nv = clamp(dot(s.n, s.v), 1e-4, 1.0);
-    if (s.mode == 1)
-    {
-        // Simple lit: Lambert + normalized Blinn-Phong (shininess from roughness).
-        float shininess = 2.0 / max(s.roughness * s.roughness * s.roughness * s.roughness, 1e-4) - 2.0;
-        float specular = (shininess + 8.0) / 8.0 * pow(nh, shininess) * 0.04;
-        return (s.albedo + vec3(specular)) * radiance * nl;
-    }
-
-    float a = max(s.roughness * s.roughness, 0.002);
-    vec3 f = fresnelSchlick(s.f0, clamp(dot(l, h), 0.0, 1.0));
-    vec3 specular = distributionGgx(nh, a) * visibilitySmith(nv, nl, a) * f * PI;
-    vec3 diffuse = (1.0 - f) * (1.0 - s.metallic) * s.albedo;
-    return (diffuse + specular) * radiance * nl;
-}
+#include "shared/brdf.glsl"
 
 vec3 perturbNormal(vec3 n, vec3 worldPos)
 {
@@ -455,7 +388,18 @@ void main()
             float nv = clamp(dot(n, v), 1e-4, 1.0);
             vec2 brdf = texture(uBrdfLut, vec2(nv, roughness)).rg;
             vec3 r = reflect(-v, n);
-            vec3 prefiltered = textureLod(uEnvironment, r, roughness * uEnvironmentMaxLod).rgb;
+            float probeScale = 1.0;
+            if (uProbeOn == 1)
+            {
+                vec3 safe = sign(r) * max(abs(r), vec3(1e-5)) + vec3(equal(r, vec3(0.0))) * 1e-5;
+                vec3 toMax = (uProbeBoxMax - vWorldPos) / safe;
+                vec3 toMin = (uProbeBoxMin - vWorldPos) / safe;
+                vec3 far = max(toMax, toMin);
+                float t = min(min(far.x, far.y), far.z);
+                r = vWorldPos + r * max(t, 0.0) - uProbePosition;
+                probeScale = uProbeIntensity;
+            }
+            vec3 prefiltered = textureLod(uEnvironment, r, roughness * uEnvironmentMaxLod).rgb * probeScale;
             vec3 fr = s.f0 + (max(vec3(1.0 - roughness), s.f0) - s.f0) * pow(1.0 - nv, 5.0);
             vec3 kd = (1.0 - fr) * (1.0 - s.metallic);
             float specularOcclusion = clamp(pow(nv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);

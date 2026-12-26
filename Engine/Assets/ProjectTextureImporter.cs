@@ -99,7 +99,8 @@ public static class ProjectTextureImporter
     }
 
     // A file name that is safe in every project path (letters, digits, '-', '_', ' ', '.'; others become '_').
-    private static string SafeName(string name)
+    /// <summary>The file name (without extension) an image named <paramref name="name"/> gets in Assets/Textures.</summary>
+    public static string SafeName(string name)
     {
         var chars = name.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' or ' ' or '.' ? c : '_').ToArray();
         var safe = new string(chars).Trim(' ', '.');

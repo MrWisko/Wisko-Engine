@@ -97,6 +97,12 @@ public sealed partial class Renderer
     {
         get
         {
+            // Immersive Play: the game view is the whole window.
+            if (ImmersivePlaying)
+            {
+                return new UiBox(0f, 0f, _width, _height);
+            }
+
             var top = ToolbarRenderer.ToolbarHeight + DocumentTabStrip.Height;
             return new UiBox(ContentLeft, top, ContentWidth, MathF.Max(0f, OutputRect.Y - top));
         }
@@ -106,29 +112,44 @@ public sealed partial class Renderer
     // mouse-look skip it).
     private bool IsOverEditorChrome(float x, float y) =>
         TabStripRect.Contains(x, y) || (_outputPanelOn && OutputRect.Contains(x, y)) || IsOverEnvironmentPanel(x, y)
-        || IsOverPhysicsPanel(x, y) || IsOverAnimationPanel(x, y) || IsOverGuiPanel(x, y);
+        || IsOverPhysicsPanel(x, y) || IsOverAnimationPanel(x, y) || IsOverAudioPanel(x, y) || IsOverSpritePanel(x, y) || IsOverGuiPanel(x, y);
 
     // ---- Lifecycle ----
 
     private void InitializeScriptEditorUi(IUiBackend ui)
     {
+        _playMode.Output = _output;
+        if (_standalone)
+        {
+            // An exported game has no code editor, Output panel or editor sheets.
+            return;
+        }
+
         _tabStrip.Initialize(ui);
         _codeView.Initialize(ui);
         _outputPanel.Initialize(ui);
         _confirm.Initialize(ui);
         _environmentSheet.Initialize(ui);
+        _exportSheet.Initialize(ui);
         _physicsPanel.Initialize(ui);
         _animationPanel.Initialize(ui);
-        _playMode.Output = _output;
     }
 
     private void ShutdownScriptEditorUi()
     {
+        if (_standalone)
+        {
+            return;
+        }
+
         _tabStrip.Dispose();
         _codeView.Dispose();
         _outputPanel.Dispose();
+        ShutdownExportWindow();
+        ShutdownLibraryWindow();
         _confirm.Dispose();
         _environmentSheet.Dispose();
+        _exportSheet.Dispose();
         _physicsPanel.Dispose();
         _animationPanel.Dispose();
         _validator?.Dispose();

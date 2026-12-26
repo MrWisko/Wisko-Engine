@@ -1,4 +1,5 @@
 using System.Globalization;
+using Wisko.Engine.Core;
 using Wisko.Engine.Input;
 using Wisko.Engine.Math;
 using Wisko.Engine.Projects;
@@ -11,7 +12,16 @@ internal enum ProjectHubView
     Home,
     Projects,
     History,
-    Templates
+    Templates,
+
+    /// <summary>The workspace's folders, backups and settings.</summary>
+    Workspace,
+
+    /// <summary>Choosing the workspace (the first launch, or Change Workspace).</summary>
+    Setup,
+
+    /// <summary>Project templates (built-in and the workspace's own), from New World.</summary>
+    ProjectTemplates
 }
 
 internal enum CardHitRegion
@@ -33,7 +43,34 @@ internal enum ProjectHubCommand
     ResetCustomThumbnail,
 
     /// <summary>Delete Project was confirmed in the dialog (never sent on the first click).</summary>
-    DeleteProject
+    DeleteProject,
+
+    // The workspace. Text, templates, areas, indexes and registered entries come with the renderer's Command* properties.
+    ShowWorkspace,
+    Rename,
+    Duplicate,
+    OpenFolder,
+    BackUp,
+    Restore,
+    SaveAsTemplate,
+    RemoveFromHub,
+    Locate,
+    ImportProject,
+    AddExistingProject,
+    NewFromTemplate,
+    OpenArea,
+    OpenWorkspaceFolder,
+    CreateMissingFolders,
+    CopyProjectsIn,
+    ChooseBackupsFolder,
+    RestoreBackupFile,
+    ChangeWorkspace,
+    RetryWorkspace,
+    SetupSelect,
+    SetupChooseFolder,
+    SetupConfirm,
+    SetupCancel,
+    CancelJob
 }
 
 /// <summary>
@@ -43,7 +80,10 @@ internal enum ProjectHubCommand
 internal enum HubHistoryState
 {
     HubActive,
-    Deleted
+    Deleted,
+
+    /// <summary>Still registered or in the workspace, but its folder or drive can't be reached now.</summary>
+    Unavailable
 }
 
 /// <summary>
@@ -69,7 +109,7 @@ internal sealed record HubHistoryItem(ProjectHistoryRecord Record, ProjectInfo? 
 /// and Delete Project...; a hover trash icon and the hover x on a custom preview are shortcuts. Deleting always asks first
 /// (<see cref="ConfirmDialog"/>, which takes all input while open). Draws nothing it was not given.
 /// </summary>
-internal sealed class ProjectHubRenderer : IDisposable
+internal sealed partial class ProjectHubRenderer : IDisposable
 {
     /// <summary>Most worlds Home shows (3 x 3); Projects has them all.</summary>
     public const int HomeLimit = 9;
@@ -81,6 +121,7 @@ internal sealed class ProjectHubRenderer : IDisposable
     private const float RailHomeY = 20f;
     private const float RailProjectsY = 68f;
     private const float RailHistoryY = 116f;
+    private const float RailWorkspaceY = 164f;
     private const float ContentTop = 44f;
     private const float HeadingScale = 2.8f;
     private const float SubtitleScale = 1.8f;
@@ -152,7 +193,6 @@ internal sealed class ProjectHubRenderer : IDisposable
     private static readonly Vector3 DeletedBadgeText = new(0.72f, 0.74f, 0.78f);
 
     private static readonly WorldTemplate[] Templates = [WorldTemplate.Classic, WorldTemplate.Testing];
-    private static readonly string[] MenuLabels = ["Choose Custom Image…", "Reset Image", "", "Delete Project…"];
 
     private readonly ConfirmDialog _confirm = new();
     private readonly Dictionary<ProjectHubView, float> _scroll = new();
@@ -203,6 +243,7 @@ internal sealed class ProjectHubRenderer : IDisposable
         _customThumbnails = ui.CreateTextureCache();
         _keptThumbnails = ui.CreateTextureCache();
         _confirm.Initialize(ui);
+        _prompt.Initialize(ui);
     }
 
     /// <summary>
@@ -215,6 +256,7 @@ internal sealed class ProjectHubRenderer : IDisposable
         _projects = projects;
         _history = history;
         _menuProject = null;
+        _menuExternal = null;
         if (showHome)
         {
             _view = ProjectHubView.Home;
@@ -226,9 +268,20 @@ internal sealed class ProjectHubRenderer : IDisposable
         _keptThumbnails.Refresh(history.Select(item => item.KeptThumbnailPath).OfType<string>());
     }
 
-    public void ShowStatus(string? status) => _status = status;
+    public void ShowStatus(string? status)
+    {
+        _status = status;
+        _statusIsNote = false;
+    }
 
-    /// <summary>Escape: closes the delete question (as Cancel) or the "..." menu, or leaves the template choice.</summary>
+    /// <summary>A neutral message on the status line (an operation that went well), not drawn as a problem.</summary>
+    public void ShowNote(string? note)
+    {
+        _status = note;
+        _statusIsNote = note is not null;
+    }
+
+    /// <summary>Escape: closes the delete question (as Cancel), the name prompt or the "..." menu, or leaves the template choice.</summary>
     public bool TryConsumeEscape()
     {
         if (_confirm.IsOpen)
@@ -237,9 +290,22 @@ internal sealed class ProjectHubRenderer : IDisposable
             return true;
         }
 
-        if (_menuProject is not null)
+        if (_prompt.IsOpen)
+        {
+            ClosePrompt();
+            return true;
+        }
+
+        if (MenuOpen)
         {
             _menuProject = null;
+            _menuExternal = null;
+            return true;
+        }
+
+        if (_view == ProjectHubView.ProjectTemplates)
+        {
+            _view = ProjectHubView.Templates;
             return true;
         }
 
@@ -265,6 +331,13 @@ internal sealed class ProjectHubRenderer : IDisposable
         _mouseY = input.MouseY;
         _screenWidth = screenWidth;
         _screenHeight = screenHeight;
+        ClearCommand();
+
+        // A running copy, backup or restore takes every click but its own Cancel.
+        if (_job is not null)
+        {
+            return input.LeftMousePressed && JobCancelButton().Contains(_mouseX, _mouseY) && !_job.Cancelling ? ProjectHubCommand.CancelJob : ProjectHubCommand.None;
+        }
 
         // The delete question takes every click and key (nothing reaches the rail or the cards behind it).
         if (_confirm.IsOpen)
@@ -280,14 +353,23 @@ internal sealed class ProjectHubRenderer : IDisposable
             return ProjectHubCommand.None;
         }
 
-        if (_menuProject is { } menuProject)
+        if (_prompt.IsOpen)
         {
-            return UpdateMenu(input, menuProject, out project);
+            return UpdatePrompt(input, out project);
         }
 
-        if (input.ScrollDelta != 0f && _view != ProjectHubView.Templates && GridViewport().Contains(_mouseX, _mouseY))
+        if (MenuOpen)
+        {
+            return UpdateMenu(input, out project);
+        }
+
+        if (input.ScrollDelta != 0f && _view is ProjectHubView.Home or ProjectHubView.Projects or ProjectHubView.History && GridViewport().Contains(_mouseX, _mouseY))
         {
             ScrollBy(-input.ScrollDelta * ScrollStep);
+        }
+        else if (input.ScrollDelta != 0f && _view == ProjectHubView.ProjectTemplates)
+        {
+            ScrollTemplates(-input.ScrollDelta * ScrollStep);
         }
 
         if (_view == ProjectHubView.Templates && UpdateTemplateKeys(input, out var chosen))
@@ -302,12 +384,45 @@ internal sealed class ProjectHubRenderer : IDisposable
             return ProjectHubCommand.None;
         }
 
+        // On the first launch the workspace comes first: the rail waits.
+        var railLocked = _view == ProjectHubView.Setup && _setup?.FirstLaunch == true;
         foreach (var (view, button) in RailButtons)
         {
-            if (button.Contains(_mouseX, _mouseY))
+            if (!railLocked && button.Contains(_mouseX, _mouseY))
             {
                 _view = view;
-                return ProjectHubCommand.None;
+                return view == ProjectHubView.Workspace ? ProjectHubCommand.ShowWorkspace : ProjectHubCommand.None;
+            }
+        }
+
+        if (AboutButton().Contains(_mouseX, _mouseY))
+        {
+            _confirm.Open(AboutWisko.Request());
+            return ProjectHubCommand.None;
+        }
+
+        if (_view is ProjectHubView.Workspace or ProjectHubView.Setup or ProjectHubView.ProjectTemplates)
+        {
+            return UpdateWorkspacePages(out project);
+        }
+
+        if (_view == ProjectHubView.Templates && _templates.Count > 0 && MoreTemplatesButton().Contains(_mouseX, _mouseY))
+        {
+            _view = ProjectHubView.ProjectTemplates;
+            _templateScroll = 0f;
+            return ProjectHubCommand.None;
+        }
+
+        if (_view == ProjectHubView.Projects)
+        {
+            if (ImportProjectButton().Contains(_mouseX, _mouseY))
+            {
+                return ProjectHubCommand.ImportProject;
+            }
+
+            if (AddExistingButton().Contains(_mouseX, _mouseY))
+            {
+                return ProjectHubCommand.AddExistingProject;
             }
         }
 
@@ -342,6 +457,14 @@ internal sealed class ProjectHubRenderer : IDisposable
         }
 
         var index = HitCard();
+        if (index >= 0 && CardUnavailable(index) is { } missing)
+        {
+            // A registered project that can't be reached now: its menu (Locate…, Remove from Hub), never a delete.
+            _menuExternal = missing;
+            _menuAnchor = GetMoreButton(GetCard(index), Metrics());
+            return ProjectHubCommand.None;
+        }
+
         if (index < 0 || CardProject(index) is not { } target)
         {
             return ProjectHubCommand.None;
@@ -356,6 +479,9 @@ internal sealed class ProjectHubRenderer : IDisposable
             case CardHitRegion.More:
                 _menuProject = target;
                 _menuAnchor = GetMoreButton(card, Metrics());
+                return ProjectHubCommand.None;
+            case CardHitRegion.Delete when _externalIds.Contains(target.Id):
+                // Kept elsewhere: the trash is not drawn on its card; its menu has Remove from Hub.
                 return ProjectHubCommand.None;
             case CardHitRegion.Delete:
                 AskDelete(target);
@@ -382,6 +508,16 @@ internal sealed class ProjectHubRenderer : IDisposable
             DrawStatus();
             _screenUi.Flush(screenWidth, screenHeight);
             DrawTemplatePictures(dpiScale);
+            RenderOverlays(dpiScale);
+            return;
+        }
+
+        if (_view is ProjectHubView.Workspace or ProjectHubView.Setup or ProjectHubView.ProjectTemplates)
+        {
+            DrawWorkspacePages();
+            DrawStatus();
+            _screenUi.Flush(screenWidth, screenHeight);
+            RenderOverlays(dpiScale);
             return;
         }
 
@@ -421,8 +557,21 @@ internal sealed class ProjectHubRenderer : IDisposable
         DrawScrollBar();
         DrawMenu();
         _screenUi.Flush(screenWidth, screenHeight);
+        RenderOverlays(dpiScale);
+    }
 
-        _confirm.Render(screenWidth, screenHeight, dpiScale);
+    // The name prompt, the running job's panel and the question, over every page.
+    private void RenderOverlays(float dpiScale)
+    {
+        _prompt.Render(_screenWidth, _screenHeight, dpiScale);
+        if (_job is not null)
+        {
+            _screenUi.BeginBatch(dpiScale);
+            DrawJob();
+            _screenUi.Flush(_screenWidth, _screenHeight);
+        }
+
+        _confirm.Render(_screenWidth, _screenHeight, dpiScale);
     }
 
     public void Dispose()
@@ -437,6 +586,7 @@ internal sealed class ProjectHubRenderer : IDisposable
 
         _templatePreviews.Clear();
         _confirm.Dispose();
+        _prompt.Dispose();
         _thumbnails.Dispose();
         _customThumbnails.Dispose();
         _keptThumbnails.Dispose();
@@ -493,7 +643,7 @@ internal sealed class ProjectHubRenderer : IDisposable
     private int ItemCount => _view switch
     {
         ProjectHubView.Home => global::System.Math.Min(_projects.Count, HomeLimit),
-        ProjectHubView.Projects => _projects.Count,
+        ProjectHubView.Projects => _projects.Count + _unavailable.Count,
         ProjectHubView.History => _history.Count,
         _ => 0
     };
@@ -615,7 +765,8 @@ internal sealed class ProjectHubRenderer : IDisposable
     // The project behind card i: Home and Projects always have one; a History card only while its world is Hub Active.
     private ProjectInfo? CardProject(int index) => _view switch
     {
-        ProjectHubView.Home or ProjectHubView.Projects => _projects[index],
+        ProjectHubView.Home => _projects[index],
+        ProjectHubView.Projects => index < _projects.Count ? _projects[index] : null,
         ProjectHubView.History => _history[index].State == HubHistoryState.HubActive ? _history[index].Project : null,
         _ => null
     };
@@ -640,10 +791,24 @@ internal sealed class ProjectHubRenderer : IDisposable
     [
         (ProjectHubView.Home, new UiBox(RailButtonX, RailHomeY, RailButtonSize, RailButtonSize)),
         (ProjectHubView.Projects, new UiBox(RailButtonX, RailProjectsY, RailButtonSize, RailButtonSize)),
-        (ProjectHubView.History, new UiBox(RailButtonX, RailHistoryY, RailButtonSize, RailButtonSize))
+        (ProjectHubView.History, new UiBox(RailButtonX, RailHistoryY, RailButtonSize, RailButtonSize)),
+        (ProjectHubView.Workspace, new UiBox(RailButtonX, RailWorkspaceY, RailButtonSize, RailButtonSize))
     ];
 
     internal static UiBox RailButton(ProjectHubView view) => RailButtons.First(entry => entry.View == view).Button;
+
+    /// <summary>About Wisko, at the foot of the rail (below History in a very short window).</summary>
+    internal UiBox AboutButton() =>
+        new(RailButtonX, MathF.Max(RailWorkspaceY + RailButtonSize + 12f, _screenHeight - RailButtonSize - 16f), RailButtonSize, RailButtonSize);
+
+    /// <summary>Whether the About Wisko window is open over the Hub.</summary>
+    internal bool IsAboutOpen => _confirm.OpenTitle == AboutWisko.Title;
+
+    /// <summary>The open dialog's wrapped lines (for checks).</summary>
+    internal IReadOnlyList<string> OpenDialogLines => _confirm.OpenLines;
+
+    /// <summary>The build line in the Hub's lower-right corner ("Wisko 1.0.0-dev · build … · commit").</summary>
+    internal static string BuildLine => BuildIdentity.Current.Summary;
 
     // On Home's heading row, at the right edge of the grid.
     internal UiBox NewWorldButton()
@@ -761,68 +926,6 @@ internal sealed class ProjectHubRenderer : IDisposable
 
     // ---------------------------------------------------------------------------------------------- menu and delete
 
-    internal UiBox MenuRect()
-    {
-        var height = MenuPadding * 2f + MenuItemHeight * 3f + MenuSeparatorHeight;
-        var x = global::System.Math.Clamp(_menuAnchor.X + _menuAnchor.Width - MenuWidth, 8f, MathF.Max(8f, _screenWidth - MenuWidth - 8f));
-        var y = _menuAnchor.Y + _menuAnchor.Height + 4f;
-        if (y + height > _screenHeight - 8f)
-        {
-            y = MathF.Max(8f, _menuAnchor.Y - 4f - height);
-        }
-
-        return new UiBox(x, y, MenuWidth, height);
-    }
-
-    // Item i of the menu (index 2 is the separator).
-    internal UiBox MenuItemRect(int item)
-    {
-        var menu = MenuRect();
-        var y = menu.Y + MenuPadding + item * MenuItemHeight - (item > 2 ? MenuItemHeight - MenuSeparatorHeight : 0f);
-        return new UiBox(menu.X + MenuPadding, y, menu.Width - MenuPadding * 2f, item == 2 ? MenuSeparatorHeight : MenuItemHeight);
-    }
-
-    // Any click closes the menu; on an item it also does that item (Reset Image only when there is a custom image).
-    private ProjectHubCommand UpdateMenu(InputManager input, ProjectInfo menuProject, out ProjectInfo? project)
-    {
-        project = null;
-        if (input.ScrollDelta != 0f)
-        {
-            _menuProject = null;
-            return ProjectHubCommand.None;
-        }
-
-        if (!input.LeftMousePressed && !input.RightMousePressed)
-        {
-            return ProjectHubCommand.None;
-        }
-
-        _menuProject = null;
-        if (!input.LeftMousePressed)
-        {
-            return ProjectHubCommand.None;
-        }
-
-        if (MenuItemRect(0).Contains(_mouseX, _mouseY))
-        {
-            project = menuProject;
-            return ProjectHubCommand.ChooseCustomThumbnail;
-        }
-
-        if (MenuItemRect(1).Contains(_mouseX, _mouseY) && HasCustomThumbnail(menuProject))
-        {
-            project = menuProject;
-            return ProjectHubCommand.ResetCustomThumbnail;
-        }
-
-        if (MenuItemRect(3).Contains(_mouseX, _mouseY))
-        {
-            AskDelete(menuProject);
-        }
-
-        return ProjectHubCommand.None;
-    }
-
     // The one way to Delete Project: always asks first (Enter and Escape cancel).
     private void AskDelete(ProjectInfo project)
     {
@@ -857,8 +960,9 @@ internal sealed class ProjectHubRenderer : IDisposable
 
         foreach (var (view, button) in RailButtons)
         {
-            // Templates is a step inside Home, so Home stays highlighted there.
-            var active = _view == view || (view == ProjectHubView.Home && _view == ProjectHubView.Templates);
+            // Templates is a step inside Home, so Home stays highlighted there (and on the template list); setup is the workspace's.
+            var active = _view == view || (view == ProjectHubView.Home && _view is ProjectHubView.Templates or ProjectHubView.ProjectTemplates)
+                || (view == ProjectHubView.Workspace && _view == ProjectHubView.Setup);
             var background = DrawRailButton(button, active);
             var (cx, cy) = (button.X + RailButtonSize * 0.5f, button.Y + RailButtonSize * 0.5f);
             var color = active ? IconActive : IconIdle;
@@ -870,11 +974,18 @@ internal sealed class ProjectHubRenderer : IDisposable
                 case ProjectHubView.Projects:
                     UiIcons.DrawProjects(_screenUi, cx, cy, color);
                     break;
+                case ProjectHubView.Workspace:
+                    DrawFolderIcon(cx, cy, color);
+                    break;
                 default:
                     UiIcons.DrawHistory(_screenUi, cx, cy, color);
                     break;
             }
         }
+
+        var about = AboutButton();
+        var aboutBackground = DrawRailButton(about, IsAboutOpen);
+        UiIcons.DrawInfo(_screenUi, about.X + RailButtonSize * 0.5f, about.Y + RailButtonSize * 0.5f, IsAboutOpen ? IconActive : IconIdle, aboutBackground);
     }
 
     // Returns the color now behind the icon (needed by the ring-shaped home icon).
@@ -887,7 +998,7 @@ internal sealed class ProjectHubRenderer : IDisposable
             return RailActive;
         }
 
-        if (!_confirm.IsOpen && _menuProject is null && button.Contains(_mouseX, _mouseY))
+        if (!_confirm.IsOpen && !MenuOpen && _job is null && button.Contains(_mouseX, _mouseY))
         {
             _screenUi.DrawRect(button.X, button.Y, button.Width, button.Height, RailHover);
             return RailHover;
@@ -907,7 +1018,7 @@ internal sealed class ProjectHubRenderer : IDisposable
                 _screenUi.DrawRect(button.X, button.Y, button.Width, button.Height,
                     IsHoverable(button) ? AccentHover : Accent);
                 DrawCentered(button, "+  New World", IconActive, NameScale, FontWeight.SemiBold);
-                _screenUi.DrawString(left, HomeGridTop - 30f, _projects.Count > 0 ? "Recent Worlds" : "No worlds yet. Create one with New World.",
+                _screenUi.DrawString(left, HomeGridTop - 30f, _projects.Count > 0 ? "Recent Worlds" : HomeEmptyText(),
                     Muted, SectionScale, _projects.Count > 0 ? FontWeight.SemiBold : FontWeight.Regular);
                 break;
             case ProjectHubView.Projects:
@@ -917,7 +1028,9 @@ internal sealed class ProjectHubRenderer : IDisposable
                     0 => "No worlds yet",
                     1 => "1 world, most recently opened first",
                     var count => $"{count} worlds, most recently opened first"
-                }, Muted, SubtitleScale);
+                } + (_unavailable.Count > 0 ? $"; {_unavailable.Count} not available now" : string.Empty), Muted, SubtitleScale);
+                DrawButton(ImportProjectButton(), "Import Project…", primary: false);
+                DrawButton(AddExistingButton(), "Add Existing…", primary: false);
                 break;
             case ProjectHubView.History:
                 _screenUi.DrawString(left, ContentTop, "History", Heading, HeadingScale, FontWeight.SemiBold);
@@ -928,17 +1041,28 @@ internal sealed class ProjectHubRenderer : IDisposable
         }
     }
 
+    // The status message (an error) on the left of the bottom line, the build on its right, so the person can always see
+    // which Wisko build this is.
     private void DrawStatus()
     {
+        var build = BuildLine;
+        var buildWidth = _screenUi.MeasureWidth(build, MetaScale);
+        var left = ContentLeft(_screenWidth);
+        var showBuild = _screenWidth - 20f - buildWidth > left + 120f;
+        if (showBuild)
+        {
+            _screenUi.DrawString(_screenWidth - 20f - buildWidth, _screenHeight - StatusBottomMargin, build, Muted, MetaScale);
+        }
+
         if (_status is not null)
         {
-            _screenUi.DrawString(ContentLeft(_screenWidth), _screenHeight - StatusBottomMargin, Fit(_status, _screenWidth - ContentLeft(_screenWidth) - 20f, MetaScale),
-                Error, MetaScale);
+            var room = _screenWidth - left - 20f - (showBuild ? buildWidth + 24f : 0f);
+            _screenUi.DrawString(left, _screenHeight - StatusBottomMargin, Fit(_status, room, MetaScale), _statusIsNote ? NameText : Error, MetaScale);
         }
     }
 
     // Hover only when nothing modal is open and the point is not cut away.
-    private bool IsHoverable(UiBox box) => !_confirm.IsOpen && _menuProject is null && box.Contains(_mouseX, _mouseY);
+    private bool IsHoverable(UiBox box) => !_confirm.IsOpen && !MenuOpen && !_prompt.IsOpen && _job is null && box.Contains(_mouseX, _mouseY);
 
     private bool IsCardHovered(UiBox card) => IsHoverable(card) && GridViewport().Contains(_mouseX, _mouseY);
 
@@ -948,6 +1072,12 @@ internal sealed class ProjectHubRenderer : IDisposable
         var card = GetCard(index);
         var project = CardProject(index);
         var history = CardHistory(index);
+        if (project is null && CardUnavailable(index) is { } missing)
+        {
+            DrawUnavailableCard(card, metrics, missing);
+            return;
+        }
+
         var interactive = project is not null;
         var hovered = interactive && IsCardHovered(card);
         _screenUi.DrawRect(card.X, card.Y, card.Width, card.Height, !interactive ? CardInactive : hovered ? CardHover : Card);
@@ -974,7 +1104,7 @@ internal sealed class ProjectHubRenderer : IDisposable
 
         if (interactive)
         {
-            DrawCardButtons(card, metrics, hovered);
+            DrawCardButtons(card, metrics, hovered, showTrash: !_externalIds.Contains(project!.Id));
         }
 
         var metaY = MetaY(card, metrics);
@@ -988,10 +1118,11 @@ internal sealed class ProjectHubRenderer : IDisposable
         var iconW = metrics.Compact ? 18f : 22f;
         var iconH = metrics.Compact ? 10f : 12f;
         UiIcons.DrawTemplate(_screenUi, template, card.X + CardPadding + 2f, metaY + 3f, iconW, iconH, Muted);
-        _screenUi.DrawString(card.X + CardPadding + iconW + 10f, metaY, Fit(template.DisplayName(), card.Width - iconW - 28f, metaScale), Muted, metaScale);
+        var kind = project is not null && _externalIds.Contains(project.Id) ? $"{template.DisplayName()} · kept elsewhere" : template.DisplayName();
+        _screenUi.DrawString(card.X + CardPadding + iconW + 10f, metaY, Fit(kind, card.Width - iconW - 28f, metaScale), Muted, metaScale);
     }
 
-    private void DrawCardButtons(UiBox card, GridMetrics metrics, bool hovered)
+    private void DrawCardButtons(UiBox card, GridMetrics metrics, bool hovered, bool showTrash = true)
     {
         var more = GetMoreButton(card, metrics);
         var moreHovered = hovered && more.Contains(_mouseX, _mouseY);
@@ -1006,7 +1137,7 @@ internal sealed class ProjectHubRenderer : IDisposable
             UiIcons.FillCircle(_screenUi, more.X + more.Width * 0.5f + dot * 6f, dotsY, 1.75f, moreHovered ? IconActive : Muted);
         }
 
-        if (!hovered)
+        if (!hovered || !showTrash)
         {
             return;
         }
@@ -1025,9 +1156,12 @@ internal sealed class ProjectHubRenderer : IDisposable
     // whose folder went missing outside Wisko has no known deletion date, so none is shown).
     private void DrawHistoryRow(UiBox card, HubHistoryItem history, float metaY, float metaScale)
     {
-        var (label, fill, text) = history.State == HubHistoryState.HubActive
-            ? ("HUB ACTIVE", ActiveBadgeFill, ActiveBadgeText)
-            : ("DELETED", DeletedBadgeFill, DeletedBadgeText);
+        var (label, fill, text) = history.State switch
+        {
+            HubHistoryState.HubActive => ("HUB ACTIVE", ActiveBadgeFill, ActiveBadgeText),
+            HubHistoryState.Unavailable => ("UNAVAILABLE", DeletedBadgeFill, DeletedBadgeText),
+            _ => ("DELETED", DeletedBadgeFill, DeletedBadgeText)
+        };
         var labelWidth = _screenUi.MeasureWidth(label, BadgeScale, FontWeight.SemiBold);
         var labelHeight = _screenUi.MeasureLineHeight(BadgeScale, FontWeight.SemiBold);
         var badge = new UiBox(card.X + CardPadding + 2f, metaY, labelWidth + 12f, MathF.Max(labelHeight + 4f, 16f));
@@ -1089,37 +1223,6 @@ internal sealed class ProjectHubRenderer : IDisposable
         _screenUi.DrawRect(viewport.X + viewport.Width + 6f, y, 4f, thumbHeight, ScrollThumb);
     }
 
-    private void DrawMenu()
-    {
-        if (_menuProject is not { } project)
-        {
-            return;
-        }
-
-        var menu = MenuRect();
-        _screenUi.DrawRect(menu.X - 1f, menu.Y - 1f, menu.Width + 2f, menu.Height + 2f, MenuBorder);
-        _screenUi.DrawRect(menu.X, menu.Y, menu.Width, menu.Height, MenuPanel);
-        var hasCustom = HasCustomThumbnail(project);
-        for (var item = 0; item < MenuLabels.Length; item++)
-        {
-            var rect = MenuItemRect(item);
-            if (item == 2)
-            {
-                _screenUi.DrawRect(rect.X + 6f, rect.Y + rect.Height * 0.5f, rect.Width - 12f, 1f, MenuBorder);
-                continue;
-            }
-
-            var enabled = item != 1 || hasCustom;
-            if (enabled && rect.Contains(_mouseX, _mouseY))
-            {
-                _screenUi.DrawRect(rect.X, rect.Y, rect.Width, rect.Height, MenuHover);
-            }
-
-            var color = !enabled ? Muted : item == 3 ? DestructiveText : NameText;
-            _screenUi.DrawString(rect.X + 10f, rect.Y + (rect.Height - _screenUi.MeasureLineHeight(MetaScale)) * 0.5f, MenuLabels[item], color, MetaScale);
-        }
-    }
-
     private void DrawTemplateChoice(float dpiScale)
     {
         var back = BackButton;
@@ -1131,6 +1234,10 @@ internal sealed class ProjectHubRenderer : IDisposable
         UiIcons.DrawBackArrow(_screenUi, back.X + back.Width * 0.5f, back.Y + back.Height * 0.5f, 16f, Heading);
         var left = ContentLeft(_screenWidth) + BackButtonSize + 8f;
         _screenUi.DrawString(left, ContentTop, "New World", Heading, HeadingScale, FontWeight.SemiBold);
+        if (_templates.Count > 0)
+        {
+            DrawButton(MoreTemplatesButton(), "More Templates…", primary: false);
+        }
         _screenUi.DrawString(left, ContentTop + 38f, "Choose a template", Muted, SubtitleScale);
         if (TemplatePreviewNote?.Invoke() is { } note)
         {

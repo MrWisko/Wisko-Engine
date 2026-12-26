@@ -24,6 +24,8 @@ The Wisko name and the golden W logo are not third-party material and are not co
 | CppSharp.Runtime | 1.1.5.3168 | MIT | dependency of NativeFileDialogs.Net |
 | StbImageSharp | 2.30.15 | Public Domain or MIT | image decoding |
 | StbTrueTypeSharp | 1.26.12 | Public Domain (stb_truetype: MIT or Public Domain) | font rendering |
+| NVorbis | 0.10.5 | MIT | OGG Vorbis sound decoding (managed code, no native library) |
+| NLayer | 3.0.1 | MIT | MP3 sound decoding (managed code, no native library) |
 | bgfx, bx, bimg | pinned commits (ThirdParty/bgfx/VERSION.txt) | BSD-2-Clause | macOS renderer (libbgfx.dylib) |
 | Inno Setup | 6.7.3 | Inno Setup License | builds the Windows installer (its setup program is Inno Setup's) |
 | Inter | (Engine/Assets/Fonts) | SIL Open Font License 1.1 | editor and game text |
@@ -36,6 +38,13 @@ The Windows and macOS applications include the .NET runtime (self-contained). It
 third-party notices are shipped with the application in `licenses/dotnet/` (Windows: in the application folder;
 macOS: in the app bundle's `Contents/Resources`), copied unchanged from the runtime package the application was
 built with.
+
+## Microsoft Visual C++ runtime (Windows installer)
+
+The Windows installer includes `msvcp140.dll`, `vcruntime140.dll` and `vcruntime140_1.dll` from Microsoft Visual
+Studio's redistributable files (Microsoft.VC14x.CRT) and installs them next to `Wisko.exe` only on a computer that lacks
+Microsoft's Visual C++ runtime. Copyright (c) Microsoft Corporation. They are redistributed under the Microsoft Visual
+Studio license terms (Distributable Code) and are not covered by Wisko's Apache License.
 
 ## Microsoft .NET packages
 
@@ -1046,6 +1055,66 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
 ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## NVorbis
+
+NVorbis 0.10.5 (https://github.com/NVorbis/NVorbis), the `LICENSE` file in its NuGet package. Wisko uses its
+`netstandard2.0` library. The package lists System.Memory and System.ValueTuple for .NET Standard; on .NET 10 the
+runtime provides both, so no extra package is restored or shipped.
+
+```text
+MIT License
+
+Copyright (c) 2020 Andrew Ward
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## NLayer
+
+NLayer 3.0.1 (https://github.com/naudio/NLayer), license expression MIT in its NuGet package. The text below is the
+`LICENSE` file at the commit the package was built from (`cdd16ea2a389b30f99d5797ad7b09224ab29e01a`). Wisko uses its
+`net8.0` library, which has no dependencies.
+
+```text
+MIT License
+
+Copyright (c) 2018 Mark Heath, Andrew Ward & Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## bgfx, bx and bimg (macOS)

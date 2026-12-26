@@ -49,14 +49,17 @@ public enum ToolbarControl
     /// <summary>Adds a GUI Button.</summary>
     GuiButton,
 
-    /// <summary>The GUI canvas preview size menu (Viewport, 1280 × 720, 1920 × 1080).</summary>
+    /// <summary>The GUI canvas preview size menu (Viewport and fixed screen sizes).</summary>
     GuiPreview,
 
     /// <summary>Shows or hides the Environment &amp; Graphics panel on its Materials tab (the selection's material and light).</summary>
     Material,
 
     /// <summary>The Add Light menu (Point, Spot, Directional): a new light in front of the camera.</summary>
-    AddLight
+    AddLight,
+
+    /// <summary>The GUI Elements menu: adds an element of any type (ScrollFrame, Toggle, Slider, ProgressBar, Dropdown...).</summary>
+    GuiAdd
 }
 
 /// <summary>
@@ -74,7 +77,7 @@ public sealed class ToolBench
         (ToolBenchSection.Scripting, "Scripting", [ToolbarControl.Output]),
         (ToolBenchSection.Environment, "Environment & Graphics",
             [ToolbarControl.Environment, ToolbarControl.Presets, ToolbarControl.Material, ToolbarControl.AddLight]),
-        (ToolBenchSection.UI, "UI", [ToolbarControl.GuiFrame, ToolbarControl.GuiText, ToolbarControl.GuiButton, ToolbarControl.GuiPreview])
+        (ToolBenchSection.UI, "UI", [ToolbarControl.GuiFrame, ToolbarControl.GuiText, ToolbarControl.GuiButton, ToolbarControl.GuiAdd, ToolbarControl.GuiPreview])
     ];
 
     /// <summary>Every section, in chooser order.</summary>

@@ -145,6 +145,12 @@ public sealed record SurfaceMaterial
 
     public float UvScaleY { get; init; } = 1f;
 
+    /// <summary>Texture offset across, in repeats (added after tiling); animate it to scroll a texture.</summary>
+    public float UvOffsetX { get; init; }
+
+    /// <summary>Texture offset down, in repeats (added after tiling).</summary>
+    public float UvOffsetY { get; init; }
+
     public string? GetTexture(TextureSlot slot) => slot switch
     {
         TextureSlot.BaseColor => BaseColorTexture,
@@ -216,7 +222,9 @@ public sealed record SurfaceMaterial
             EmissiveTexture = CleanTexturePath(EmissiveTexture),
             UvMode = Enum.IsDefined(UvMode) ? UvMode : d.UvMode,
             UvScaleX = MathUtil.ClampFinite(UvScaleX, 0.01f, 1000f, d.UvScaleX),
-            UvScaleY = MathUtil.ClampFinite(UvScaleY, 0.01f, 1000f, d.UvScaleY)
+            UvScaleY = MathUtil.ClampFinite(UvScaleY, 0.01f, 1000f, d.UvScaleY),
+            UvOffsetX = MathUtil.ClampFinite(UvOffsetX, -10000f, 10000f, d.UvOffsetX),
+            UvOffsetY = MathUtil.ClampFinite(UvOffsetY, -10000f, 10000f, d.UvOffsetY)
         };
     }
 
@@ -295,6 +303,8 @@ public static class MaterialPresets
         UvMode = m.UvMode,
         UvScaleX = m.UvScaleX,
         UvScaleY = m.UvScaleY,
+        UvOffsetX = m.UvOffsetX,
+        UvOffsetY = m.UvOffsetY,
         CastShadows = m.CastShadows,
         ReceiveShadows = m.ReceiveShadows
     };

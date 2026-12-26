@@ -300,6 +300,50 @@ local hit = Physics.Raycast(eye, Camera.Forward, 50, { CollisionGroup = "Player"
 - `IgnoreCollisionWith expects another scene object`
 - `collision groups only exist while physics runs (Play)`
 
+### Colliders, touch and query settings (Wisko 1.0.0)
+
+| What | How | Effect |
+|---|---|---|
+| Collider shape | `object.Collider = "Box"` (or Physics panel ▸ Collider) | `"Default"`, `"Box"`, `"Sphere"`, `"Capsule"`, `"ConvexHull"`, `"Mesh"`, `"Compound"`, `"Auto"` (any case). |
+| Silent contact | `object.CanTouch = false` | Still collides, but raises no touch or trigger events, and triggers do not see it. |
+| Invisible to queries | `object.CanQuery = false` | Raycasts and overlap queries pass through it. It still collides. |
+| Fast bodies | `object.ContinuousCollision = true` | Sweeps the body between steps so it cannot pass through thin walls (for very fast or thin moving objects). |
+
+**Default** keeps the behaviour of earlier versions:
+- a primitive collides as its own shape;
+- an imported model is **not simulated**. Give it a collider to make it solid.
+
+What each collider does:
+
+| Collider | Primitive | Imported model |
+|---|---|---|
+| Default | its own shape | none |
+| Box | its box | its bounding box |
+| Sphere | a ball the size of its smallest side | the same |
+| Capsule | upright, diameter = the smaller of X and Z, height = Y | the same |
+| ConvexHull | its own shape | a hull around every vertex: fast and solid, but fills hollows |
+| Mesh | its own shape | its exact triangles: anchored objects only; a moving one uses Compound |
+| Compound | its own shape | one hull per mesh piece: keeps the gaps between pieces |
+| Auto | its own shape | anchored: Mesh (exact, for scenery and buildings); moving: Compound, or ConvexHull past 64 pieces |
+
+Collider changes:
+- **During Play,** a change rebuilds the collider at once. A model given its first collider joins the simulation; one
+  set back to `"Default"` leaves it.
+- **Auto mass** follows the collider. A model's mass is its closed volume × density.
+
+```lua
+local building = Scene.Find("Tower")
+building.Collider = "Auto"      -- anchored: its exact mesh
+local crate = Scene.Find("Crate")
+crate.Collider = "ConvexHull"   -- a moving model: one solid hull
+local ghost = Scene.Find("Decoration")
+ghost.CanQuery = false          -- cameras' and tools' rays go through it
+```
+
+Errors:
+- `Collider must be "Default", "Box", "Sphere", "Capsule", "ConvexHull", "Mesh", "Compound" or "Auto"`
+- `CanTouch must be true or false`, and the same for `CanQuery` and `ContinuousCollision`.
+
 ## Joints
 
 Physical constraints solved by the physics engine. Unlike `SetParent`, which makes an object follow another

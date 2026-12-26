@@ -8,7 +8,8 @@
     <RootNamespace>Wisko.Editor</RootNamespace>
     <AssemblyName>Wisko.Editor</AssemblyName>
     <!-- Single source of the app version (assembly metadata + macOS Info.plist via scripts/build-macos-app.sh). -->
-    <Version>0.1.0</Version>
+    <!-- The version comes from WiskoVersion in Directory.Build.props. -->
+    <Version>$(WiskoVersion)</Version>
     <ApplicationIcon>..\branding\AppIcon\Wisko-AppIcon.ico</ApplicationIcon>
   </PropertyGroup>
 
@@ -22,6 +23,18 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Engine\Wisko.Engine.csproj" />
+  </ItemGroup>
+
+  <!-- The build stamp (scripts\build-windows-app.ps1 passes these): the build id, the source commit and branch, when it was
+       built and whether the source had uncommitted changes. About Wisko, the Hub and the log show it (BuildIdentity). Only
+       this assembly is stamped: the engine stays byte-identical to the one exported games carry. Unstamped builds (dotnet
+       run, tests) show "local build". -->
+  <ItemGroup Condition="'$(WiskoBuildId)' != ''">
+    <AssemblyMetadata Include="WiskoBuildId" Value="$(WiskoBuildId)" />
+    <AssemblyMetadata Include="WiskoSourceCommit" Value="$(WiskoSourceCommit)" />
+    <AssemblyMetadata Include="WiskoSourceBranch" Value="$(WiskoSourceBranch)" />
+    <AssemblyMetadata Include="WiskoBuiltUtc" Value="$(WiskoBuiltUtc)" />
+    <AssemblyMetadata Include="WiskoSourceModified" Value="$(WiskoSourceModified)" />
   </ItemGroup>
 
   <ItemGroup>

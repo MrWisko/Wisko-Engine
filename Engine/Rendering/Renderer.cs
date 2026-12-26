@@ -216,6 +216,7 @@ public sealed partial class Renderer : IDisposable
     private readonly WorldExplorerRenderer _worldExplorer = new() { ScriptLabelOf = ScriptLabel };
     private readonly ColorPanelRenderer _colorPanel = new();
     private readonly ToastRenderer _toast = new();
+    private readonly StatisticsOverlay _statistics = new();
     private readonly BoxSelectionRenderer _boxSelectionRenderer = new();
     private readonly BoxSelectionController _boxSelection = new();
     private readonly EditorToolState _toolState = new();
@@ -339,15 +340,22 @@ public sealed partial class Renderer : IDisposable
 
         _atmosphereSky.Initialize();
         InitializeUniversalGl();
-        _toolbar.Initialize(_uiBackend, _toolBench);
-        _worldExplorer.Initialize(_uiBackend);
-        _colorPanel.Initialize(_uiBackend);
         _toast.Initialize(_uiBackend);
-        _boxSelectionRenderer.Initialize(_uiBackend);
-        _moveGizmo.Initialize();
-        _resizeGizmo.Initialize();
-        _rotateGizmo.Initialize();
-        _dimensionLabels.Initialize(_fonts);
+        _statistics.Initialize(_uiBackend);
+        // An exported game creates no editor part: no toolbar, panels, selection or gizmos.
+        if (!_standalone)
+        {
+            _toolbar.Initialize(_uiBackend, _toolBench);
+            _worldExplorer.Initialize(_uiBackend);
+            _colorPanel.Initialize(_uiBackend);
+            _audioPanel.Initialize(_uiBackend);
+            _spritePanel.Initialize(_uiBackend);
+            _boxSelectionRenderer.Initialize(_uiBackend);
+            _moveGizmo.Initialize();
+            _resizeGizmo.Initialize();
+            _rotateGizmo.Initialize();
+            _dimensionLabels.Initialize(_fonts);
+        }
 
         InitializeEditorState(scene, workspace, selection);
 
@@ -388,14 +396,49 @@ public sealed partial class Renderer : IDisposable
 
     public void Update(InputManager input, float deltaTime)
     {
+        HandleEditorGameQuit();
+        UpdateExportJob();
         _toolbarConsumedClick = false;
         _wheelConsumed = false;
         _physicsKeyboardThisFrame = false;
         _guiKeyboardThisFrame = false;
         _editorClock += deltaTime;
+        UpdateAudioListener();
         _lastMouseX = input.MouseX;
         _lastMouseY = input.MouseY;
         _runtimeTextBoxKeyboard = false;
+        if (input.StatisticsTogglePressed)
+        {
+            ToggleStatisticsOverlay();
+        }
+
+        // The Export Game window owns the input while it is open (a question it asks comes first; Play closes it).
+        if (_exportOpen && _playMode.IsPlaying)
+        {
+            CloseExportWindow();
+        }
+
+        if (_exportOpen && !_confirm.IsOpen)
+        {
+            HandleExportWindow(input);
+            _toast.Update(deltaTime);
+            return;
+        }
+
+        // The Workspace Library window, the same way.
+        if (_libraryOpen && _playMode.IsPlaying)
+        {
+            CloseLibraryWindow();
+        }
+
+        if (_libraryOpen && !_confirm.IsOpen)
+        {
+            HandleLibraryWindow(input);
+            _toast.Update(deltaTime);
+            return;
+        }
+
+        HandlePlayKeys(input);
 
         // A modal question owns all input (scripts keep running in Play, without keyboard/mouse).
         if (_confirm.IsOpen)
@@ -416,6 +459,13 @@ public sealed partial class Renderer : IDisposable
             return;
         }
 
+        // Immersive Play: the game owns the window; the editor takes no input but Esc, F3, F5 and F11.
+        if (ImmersivePlaying)
+        {
+            UpdateImmersivePlay(input, deltaTime);
+            return;
+        }
+
         // A game TextBox with the keyboard gets this frame's typing before anything else reads the keys.
         HandleRuntimeTextBox(input);
 
@@ -430,6 +480,8 @@ public sealed partial class Renderer : IDisposable
         HandleRotationFields(input);
         HandleToolbar(input);
         HandlePhysicsPanel(input);
+        HandleAudioPanel(input);
+        HandleSpritePanel(input);
         HandleAnimationPanel(input);
         HandleGuiPanel(input);
         HandleTabStrip(input);
@@ -446,6 +498,7 @@ public sealed partial class Renderer : IDisposable
         {
             HandleDeleteSelectedPart(input);
             HandleDuplicateSelectedPart(input);
+            HandleGuiClipboard(input);
             HandleSaveShortcut(input);
             HandleGroupShortcuts(input);
             HandleRotateSelectedPart(input);
@@ -500,6 +553,7 @@ public sealed partial class Renderer : IDisposable
         if (ActiveDocument is not null)
         {
             RenderScreenUi();
+            EndUniversalFrame(publishStatistics: true);
             return;
         }
 
@@ -527,11 +581,16 @@ public sealed partial class Renderer : IDisposable
         _shader.Use();
         _shader.SetMatrix4("uView", view);
         _shader.SetMatrix4("uProjection", projection);
-        _partRenderer.RenderOutlines(_shader, _skinnedUnlitShader, _camera);
-        RenderLightGizmosGl(view, projection);
+        // Editor overlays: none in Immersive Play (the game alone) or an exported game.
+        if (!ImmersivePlaying && !_standalone)
+        {
+            _partRenderer.RenderOutlines(_shader, _skinnedUnlitShader, _camera);
+            RenderLightGizmosGl(view, projection);
+            RenderColliderOutlinesGl(view, projection);
+        }
 
         // Gizmos are editing handles: hidden while playing (the selection outline stays).
-        var selected = _playMode.IsPlaying || _toolBench.Current == ToolBenchSection.UI ? null : _selection?.SelectedPart;
+        var selected = _playMode.IsPlaying || _standalone || _toolBench.Current == ToolBenchSection.UI ? null : _selection?.SelectedPart;
         if (selected is not null)
         {
             switch (_toolState.ActiveTool)
@@ -554,7 +613,7 @@ public sealed partial class Renderer : IDisposable
         }
 
         RenderScreenUi();
-        EndUniversalFrame();
+        EndUniversalFrame(publishStatistics: true);
     }
 
     // The world only: the Atmosphere sky behind everything, the environment, then the lit parts. The frame and the
@@ -668,6 +727,18 @@ public sealed partial class Renderer : IDisposable
     private void RenderScreenUi()
     {
         var dpiScale = DpiScale;
+        if (_standalone)
+        {
+            RenderStandaloneScreenUi(dpiScale);
+            return;
+        }
+
+        if (ImmersivePlaying)
+        {
+            RenderImmersiveScreenUi(dpiScale);
+            return;
+        }
+
         if (ActiveDocument is null)
         {
             // The game GUI (Play only) or the UI section's workspace (Edit) sits on the game view, under all editor chrome.
@@ -705,9 +776,18 @@ public sealed partial class Renderer : IDisposable
         RenderGuiPanel(dpiScale);
 
         RenderPhysicsPanel(dpiScale);
+        RenderAudioPanel(dpiScale);
+        RenderSpritePanel(dpiScale);
         RenderAnimationPanel(dpiScale);
         RenderEnvironmentPanel(dpiScale);
+        if (ActiveDocument is null)
+        {
+            _statistics.Render(_width, _height, dpiScale, ContentLeft, ToolbarRenderer.ToolbarHeight + DocumentTabStrip.Height);
+        }
+
         _toolbar.RenderMenu(_width, _height, dpiScale, toolbar, _lastMouseX, _lastMouseY);
+        RenderExportWindow(dpiScale);
+        RenderLibraryWindow(dpiScale);
         _confirm.Render(_width, _height, dpiScale);
         _toast.Render(_width, _height, dpiScale);
     }
@@ -729,6 +809,7 @@ public sealed partial class Renderer : IDisposable
 
     public void Shutdown()
     {
+        ShutdownAudio();
         if (_backend == RenderBackendKind.Bgfx)
         {
             ShutdownBgfx();
@@ -751,15 +832,22 @@ public sealed partial class Renderer : IDisposable
 
         _drawables.Clear();
         _partRenderer.Dispose();
-        _moveGizmo.Dispose();
-        _resizeGizmo.Dispose();
-        _rotateGizmo.Dispose();
-        _dimensionLabels.Dispose();
-        _toolbar.Dispose();
-        _worldExplorer.Dispose();
-        _colorPanel.Dispose();
+        if (!_standalone)
+        {
+            _moveGizmo.Dispose();
+            _resizeGizmo.Dispose();
+            _rotateGizmo.Dispose();
+            _dimensionLabels.Dispose();
+            _toolbar.Dispose();
+            _worldExplorer.Dispose();
+            _colorPanel.Dispose();
+            _audioPanel.Dispose();
+            _spritePanel.Dispose();
+            _boxSelectionRenderer.Dispose();
+        }
+
         _toast.Dispose();
-        _boxSelectionRenderer.Dispose();
+        _statistics.Dispose();
         _atmosphereSky.Dispose();
         ShutdownUniversalGl();
         ShutdownLightGizmos();
@@ -829,6 +917,16 @@ public sealed partial class Renderer : IDisposable
         _confirm.Open(request);
     }
 
+    /// <summary>Project ▸ About Wisko…: the version, build id and source commit of this build (Close, Enter or Escape).</summary>
+    internal void ShowAbout()
+    {
+        _toolbar.CloseMenu();
+        Ask(AboutWisko.Request());
+    }
+
+    /// <summary>The open dialog's title (About Wisko, a question), or null: for checks.</summary>
+    internal string? OpenDialogTitle => _confirm.OpenTitle;
+
     /// <summary>Called by Import Model (Add Meshes or the project menu); the project session picks the file and imports it.</summary>
     internal Action? ImportRequested { get; set; }
 
@@ -856,6 +954,7 @@ public sealed partial class Renderer : IDisposable
 
         var result = _playMode.Stop(_workspace);
         _playCamera?.End();
+        EndPlayPresentation();
         if (result.MembershipChanged)
         {
             _partRenderer.Sync(_workspace);
@@ -925,11 +1024,24 @@ public sealed partial class Renderer : IDisposable
 
     internal void ShowToast(string message) => _toast.Show(message);
 
+    /// <summary>Whether the render statistics overlay (F3) is showing.</summary>
+    internal bool StatisticsOverlayVisible => _statistics.Visible;
+
+    internal void ToggleStatisticsOverlay()
+    {
+        _statistics.Visible = !_statistics.Visible;
+        if (_statistics.Visible && Wisko.Engine.Graphics.RenderStatistics.Latest is { } s)
+        {
+            Console.WriteLine($"[Stats] Overlay on: {s.Renderer} {s.Backend}");
+        }
+    }
+
     internal void ShowToast(string message, float durationSeconds) => _toast.Show(message, durationSeconds);
 
     /// <summary>
-    /// Adds one instance of an imported model in front of the camera, selected, recorded like any other added object
-    /// (undo removes the instance; the asset files stay in the project).
+    /// Adds one instance of an imported model where the view looks (resting on what is there, see
+    /// <see cref="PartSpawner.PlaceInView"/>), selected, recorded like any other added object (undo removes the instance;
+    /// the asset files stay in the project).
     /// </summary>
     internal Part? AddModelInstance(ModelAsset asset, string baseName)
     {
@@ -939,7 +1051,7 @@ public sealed partial class Renderer : IDisposable
         }
 
         EndAllEditorDrags();
-        var part = PartSpawner.CreateModelInFrontOfCamera(_workspace, _camera, asset, baseName);
+        var part = PartSpawner.CreateModelInFrontOfCamera(_workspace, _camera, asset, baseName, SpawnBaseplate(), out var restingOn);
         _workspace.AddPart(part);
         _partRenderer.RegisterPart(part);
         _selection.Select(part);
@@ -948,7 +1060,7 @@ public sealed partial class Renderer : IDisposable
         _editorHistory.Push(EditorCommand.Add(part));
 
         Console.WriteLine(
-            $"[AddModel] Created {part.Name} ({asset.AssetPath}) centre=({part.Position.X:F2}, {part.Position.Y:F2}, {part.Position.Z:F2}) size=({part.Size.X:F2}, {part.Size.Y:F2}, {part.Size.Z:F2})");
+            $"[AddModel] Created {part.Name} ({asset.AssetPath}) centre=({part.Position.X:F2}, {part.Position.Y:F2}, {part.Position.Z:F2}) size=({part.Size.X:F2}, {part.Size.Y:F2}, {part.Size.Z:F2}) {SpawnPlaceLabel(restingOn)}");
         return part;
     }
 
@@ -1081,6 +1193,19 @@ public sealed partial class Renderer : IDisposable
             return true;
         }
 
+        // The Export Game window closes (a running export carries on).
+        if (_exportOpen)
+        {
+            CloseExportWindow();
+            return true;
+        }
+
+        if (_libraryOpen)
+        {
+            CloseLibraryWindow();
+            return true;
+        }
+
         // An open toolbar menu (ToolBench, Add Meshes, project) closes without doing anything.
         if (_toolbar.IsMenuOpen)
         {
@@ -1195,13 +1320,20 @@ public sealed partial class Renderer : IDisposable
     /// <summary>Told when a Play script locks or unlocks the mouse (true: hold and hide the cursor).</summary>
     internal Action<bool>? CursorLockChanged { get; set; }
 
+    /// <summary>A script showed or hid the cursor (Input.SetCursorVisible); null: back to the game's own setting.</summary>
+    internal Action<bool?>? CursorVisibilityChanged { get; set; }
+
     /// <summary>A Play script has locked the mouse: the game owns the pointer until it lets go or Play stops.</summary>
     internal bool GameHoldsMouse => _playMode.IsPlaying && _playCamera?.MouseLocked == true;
 
     public bool ShouldBeginRightMouseLook(float mouseX, float mouseY) =>
-        !GameHoldsMouse
+        _standalone
+            ? _playMode.IsPlaying && !GameHoldsMouse
+            : !GameHoldsMouse
         && ActiveDocument is null
         && !_confirm.IsOpen
+        && !_exportOpen
+        && !_libraryOpen
         && !_toolbar.IsMenuOpen
         && !IsOverEditorChrome(mouseX, mouseY)
         && !_worldExplorer.ShouldSuppressRightMouseLook(mouseX, mouseY, _width, _height)
@@ -1236,12 +1368,15 @@ public sealed partial class Renderer : IDisposable
 
         _output.Add(new OutputEntry(OutputKind.Separator, $"Play started {DateTime.Now:HH:mm:ss}"));
         // Scripts reach the view camera (Camera) and start from the project's Atmosphere.
-        _playCamera ??= new PlayCamera(_camera, () => (_width, _height), locked => CursorLockChanged?.Invoke(locked));
+        _playCamera ??= new PlayCamera(_camera, () => (_width, _height), locked => CursorLockChanged?.Invoke(locked), visible => CursorVisibilityChanged?.Invoke(visible));
         _playCamera.Begin();
         _playMode.CameraHost = _playCamera;
         _playMode.AtmosphereSource = _atmosphere.Settings;
         _playMode.GraphicsSource = _graphicsState.Settings;
         _playMode.CameraFeedsSupported = SupportsCameraFeeds;
+        _playMode.GameHost = EditorGameHostFor();
+        _gameQuitRequested = false;
+        _ = Audio; // the sound device opens with the first Play
         if (!_playMode.TryStart(ProjectRoot, _workspace, _selection.SelectedParts, input.ScriptInput, out var error))
         {
             _playCamera.End();
@@ -1281,8 +1416,14 @@ public sealed partial class Renderer : IDisposable
             // Start ran this frame; Update begins next frame.
             _playStartedThisFrame = false;
         }
-        else if (!_playMode.TryUpdate(deltaTime, suppressScriptInput ? NoScriptInput : RuntimeTextBoxOwnsKeyboard ? TypingScriptInput(input) : input.ScriptInput, out var error))
+        else if (!_playMode.TryUpdate(deltaTime, suppressScriptInput ? NoScriptInput : GameScriptInput(input), out var error))
         {
+            if (_standalone)
+            {
+                FailStandalone($"script runtime error ({error})");
+                return;
+            }
+
             StopPlay(showToast: false);
             _toast.Show($"Play stopped: script runtime error ({error})", ScriptToastSeconds);
             return;
@@ -1291,6 +1432,12 @@ public sealed partial class Renderer : IDisposable
         ApplyPlayMembershipChanges();
 
         CollectScriptMessages();
+        if (StandaloneHidesScriptMessages)
+        {
+            _pendingScriptMessages.Clear();
+            return;
+        }
+
         _scriptToastCooldown -= global::System.Math.Min(deltaTime, 0.1f);
         if (_pendingScriptMessages.Count == 0 || _scriptToastCooldown > 0f)
         {
@@ -1507,7 +1654,7 @@ public sealed partial class Renderer : IDisposable
         }
 
         var shape = _shapeState.SelectedShape;
-        var part = PartSpawner.CreateInFrontOfCamera(_workspace, _camera, shape);
+        var part = PartSpawner.CreateInFrontOfCamera(_workspace, _camera, shape, SpawnBaseplate(), out var restingOn);
         _workspace.AddPart(part);
         _partRenderer.RegisterPart(part);
         _selection.Select(part);
@@ -1516,8 +1663,12 @@ public sealed partial class Renderer : IDisposable
         _editorHistory.Push(EditorCommand.Add(part));
 
         Console.WriteLine(
-            $"[AddPart] Created {part.Name} ({shape}) at ({part.Position.X:F2}, {part.Position.Y:F2}, {part.Position.Z:F2})");
+            $"[AddPart] Created {part.Name} ({shape}) at ({part.Position.X:F2}, {part.Position.Y:F2}, {part.Position.Z:F2}) {SpawnPlaceLabel(restingOn)}");
     }
+
+    // The end of an [AddPart] / [AddModel] log line: what the new Part rests on, or that the view looked at nothing.
+    private static string SpawnPlaceLabel(string? restingOn) =>
+        restingOn is null ? "in the air (nothing in view)" : $"on {restingOn}";
 
     private void HandleDeleteSelectedPart(InputManager input)
     {
@@ -1940,8 +2091,8 @@ public sealed partial class Renderer : IDisposable
         }
 
         var group = _explorerContextGroup;
-        string? error = null;
-        EditorCommand? command = null;
+        string? error;
+        EditorCommand? command;
         PartGroup? reveal = null;
         switch (item)
         {
@@ -2104,6 +2255,24 @@ public sealed partial class Renderer : IDisposable
         Console.WriteLine($"[RotatePart] {part.Name} -> Y {sign}{input.RotatePartDeltaY:0}°");
     }
 
+    // The UI section: Ctrl+C / Ctrl+V copy and paste GUI elements (not while a field or a name is being typed).
+    private void HandleGuiClipboard(InputManager input)
+    {
+        if (_toolBench.Current != ToolBenchSection.UI || _worldExplorer.IsRenaming || PhysicsPanelOwnsKeyboard || GuiPanelOwnsKeyboard || _workspace is null)
+        {
+            return;
+        }
+
+        if (input.CopyPressed)
+        {
+            CopyGuiSelection();
+        }
+        else if (input.PastePressed)
+        {
+            PasteGuiClipboard();
+        }
+    }
+
     private void HandleDuplicateSelectedPart(InputManager input)
     {
         if (!input.DuplicateSelectedPartPressed || _worldExplorer.IsRenaming || PhysicsPanelOwnsKeyboard || _workspace is null || _selection is null)
@@ -2179,6 +2348,12 @@ public sealed partial class Renderer : IDisposable
         if (_playMode.IsPlaying)
         {
             HandlePlayViewportClick(input, ray);
+            return;
+        }
+
+        // Sprite panel ▸ Decals ▸ Place: a click puts a decal on the surface under the mouse instead of selecting.
+        if (DecalPlacing && input.LeftMousePressed && TryPlaceDecal(ray))
+        {
             return;
         }
 
@@ -2440,6 +2615,7 @@ public sealed partial class Renderer : IDisposable
             EndAllEditorDrags();
             if (_editorHistory.TryUndo(_workspace, _partRenderer, _selection, out var undoMessage))
             {
+                AdoptSharedAssets();
                 Console.WriteLine($"[Undo] {undoMessage}");
             }
         }
@@ -2450,6 +2626,7 @@ public sealed partial class Renderer : IDisposable
             EndAllEditorDrags();
             if (_editorHistory.TryRedo(_workspace, _partRenderer, _selection, out var redoMessage))
             {
+                AdoptSharedAssets();
                 Console.WriteLine($"[Redo] {redoMessage}");
             }
         }

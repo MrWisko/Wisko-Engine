@@ -126,7 +126,7 @@ internal sealed class ResizeGizmoRenderer : IDisposable
             }
 
             var localOffset = GetLocalOffset(handle, part.Size);
-            var worldOffset = RotateOffset(part.Rotation, localOffset);
+            var worldOffset = ResizeGizmoMath.RotateOffset(part.Rotation, localOffset);
             var model = Matrix4.Multiply(
                 Matrix4.CreateTranslation(part.Position + worldOffset),
                 Matrix4.CreateScale(scale));
@@ -179,7 +179,7 @@ internal sealed class ResizeGizmoRenderer : IDisposable
     public static Vector3 GetHandleWorldPosition(Part part, ResizeHandle handle)
     {
         var localOffset = GetLocalOffset(handle, part.Size);
-        return part.Position + RotateOffset(part.Rotation, localOffset);
+        return part.Position + ResizeGizmoMath.RotateOffset(part.Rotation, localOffset);
     }
 
     public static (float SignX, float SignZ) CornerSigns(ResizeCornerHandle corner) =>
@@ -192,7 +192,7 @@ internal sealed class ResizeGizmoRenderer : IDisposable
         var (sx, sz) = CornerSigns(corner);
         var hx = part.Size.X * 0.5f + FacePadding;
         var hz = part.Size.Z * 0.5f + FacePadding;
-        return part.Position + RotateOffset(part.Rotation, new Vector3(sx * hx, 0f, sz * hz));
+        return part.Position + ResizeGizmoMath.RotateOffset(part.Rotation, new Vector3(sx * hx, 0f, sz * hz));
     }
 
     // Picking radius is decoupled from the visible cube size: distance-scaled for comfort far away,
@@ -216,15 +216,6 @@ internal sealed class ResizeGizmoRenderer : IDisposable
             ResizeHandle.NegativeZ => new Vector3(0f, 0f, -hz),
             _ => Vector3.Zero
         };
-    }
-
-    private static Vector3 RotateOffset(Vector3 rotationDegrees, Vector3 localOffset)
-    {
-        var rotation = Matrix4.CreateRotationEuler(rotationDegrees);
-        return new Vector3(
-            rotation.M11 * localOffset.X + rotation.M12 * localOffset.Y + rotation.M13 * localOffset.Z,
-            rotation.M21 * localOffset.X + rotation.M22 * localOffset.Y + rotation.M23 * localOffset.Z,
-            rotation.M31 * localOffset.X + rotation.M32 * localOffset.Y + rotation.M33 * localOffset.Z);
     }
 
     public void Dispose()
@@ -365,9 +356,9 @@ internal sealed class ResizeGizmoController
 
         var hx = _startSize.X * 0.5f;
         var hz = _startSize.Z * 0.5f;
-        _cornerAnchor = _startPosition + RotateOffset(_startRotation, new Vector3(-sx * hx, 0f, -sz * hz));
-        _cornerLineOrigin = _startPosition + RotateOffset(_startRotation, new Vector3(sx * hx, 0f, sz * hz));
-        _cornerAxis = RotateOffset(_startRotation, new Vector3(sx, 0f, sz)).Normalized();
+        _cornerAnchor = _startPosition + ResizeGizmoMath.RotateOffset(_startRotation, new Vector3(-sx * hx, 0f, -sz * hz));
+        _cornerLineOrigin = _startPosition + ResizeGizmoMath.RotateOffset(_startRotation, new Vector3(sx * hx, 0f, sz * hz));
+        _cornerAxis = ResizeGizmoMath.RotateOffset(_startRotation, new Vector3(sx, 0f, sz)).Normalized();
 
         _groupStartStates.Clear();
         foreach (var groupPart in groupParts)
@@ -416,8 +407,8 @@ internal sealed class ResizeGizmoController
         var minHandleScalar = PartCollision.MinPartSize + ResizeGizmoRenderer.FacePadding;
         handleScalar = global::System.Math.Max(minHandleScalar, handleScalar);
 
-        var axisIndex = GetAxisIndex(_activeHandle);
-        var startAxisSize = GetAxisComponent(_startSize, axisIndex);
+        var axisIndex = ResizeGizmoMath.GetAxisIndex(_activeHandle);
+        var startAxisSize = ResizeGizmoMath.GetAxisComponent(_startSize, axisIndex);
         var newAxisSize = handleScalar - ResizeGizmoRenderer.FacePadding;
         var worldDelta = newAxisSize - startAxisSize;
 
@@ -488,8 +479,8 @@ internal sealed class ResizeGizmoController
         ResizeGizmoMath.ComputeDualAxisResizedState(
             _startSize, _cornerAnchor, _startRotation, _cornerSignX, _cornerSignZ, deltaSize, out var proposedSize, out var proposedPosition);
 
-        var normalX = RotateOffset(_startRotation, new Vector3(_cornerSignX, 0f, 0f)).Normalized();
-        var normalZ = RotateOffset(_startRotation, new Vector3(0f, 0f, _cornerSignZ)).Normalized();
+        var normalX = ResizeGizmoMath.RotateOffset(_startRotation, new Vector3(_cornerSignX, 0f, 0f)).Normalized();
+        var normalZ = ResizeGizmoMath.RotateOffset(_startRotation, new Vector3(0f, 0f, _cornerSignZ)).Normalized();
 
         var best = 0f;
         var bestAbs = float.MaxValue;
@@ -554,7 +545,7 @@ internal sealed class ResizeGizmoController
         foreach (var corner in new[] { ResizeCornerHandle.Purple, ResizeCornerHandle.Yellow })
         {
             var (sx, sz) = ResizeGizmoRenderer.CornerSigns(corner);
-            var dW = RotateOffset(part.Rotation, new Vector3(sx, 0f, sz)).Normalized();
+            var dW = ResizeGizmoMath.RotateOffset(part.Rotation, new Vector3(sx, 0f, sz)).Normalized();
             if (global::System.Math.Abs(Vector3.Dot(rayDir, dW)) >= NearParallelDot)
             {
                 continue; // near-parallel: withhold from hover AND begin
@@ -657,7 +648,7 @@ internal sealed class ResizeGizmoController
 
     private float ComputeUniformGroupScaleFactor(int axisIndex, float axisDelta)
     {
-        var startAxisSize = GetAxisComponent(_startSize, axisIndex);
+        var startAxisSize = ResizeGizmoMath.GetAxisComponent(_startSize, axisIndex);
         if (startAxisSize < 1e-4f)
         {
             return 1f;
@@ -750,39 +741,14 @@ internal sealed class ResizeGizmoController
             _ => Vector3.Zero
         };
 
-        return part.Position + RotateOffset(part.Rotation, localAnchor);
+        return part.Position + ResizeGizmoMath.RotateOffset(part.Rotation, localAnchor);
     }
 
     private static Vector3 GetOutwardWorldNormal(Part part, ResizeHandle handle) =>
         ResizeGizmoMath.GetOutwardWorldNormal(part.Rotation, handle);
 
-    private static Vector3 RotateOffset(Vector3 rotationDegrees, Vector3 localOffset)
-    {
-        var rotation = Matrix4.CreateRotationEuler(rotationDegrees);
-        return new Vector3(
-            rotation.M11 * localOffset.X + rotation.M12 * localOffset.Y + rotation.M13 * localOffset.Z,
-            rotation.M21 * localOffset.X + rotation.M22 * localOffset.Y + rotation.M23 * localOffset.Z,
-            rotation.M31 * localOffset.X + rotation.M32 * localOffset.Y + rotation.M33 * localOffset.Z);
-    }
-
-    private static int GetAxisIndex(ResizeHandle handle) =>
-        handle switch
-        {
-            ResizeHandle.PositiveX or ResizeHandle.NegativeX => 0,
-            ResizeHandle.PositiveY or ResizeHandle.NegativeY => 1,
-            _ => 2
-        };
-
-    private static float GetAxisComponent(Vector3 value, int axisIndex) =>
-        axisIndex switch
-        {
-            0 => value.X,
-            1 => value.Y,
-            _ => value.Z
-        };
-
     private static string GetAxisLabel(ResizeHandle handle) =>
-        GetAxisIndex(handle) switch
+        ResizeGizmoMath.GetAxisIndex(handle) switch
         {
             0 => "X",
             1 => "Y",

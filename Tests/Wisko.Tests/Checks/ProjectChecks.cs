@@ -94,6 +94,14 @@ internal static class ProjectChecks
         var wrongId = new ProjectInfo { Id = Guid.NewGuid().ToString("N"), Name = "Wrong", FolderPath = project.FolderPath };
         report.Check("Delete safety: a folder whose project.json has another Id is refused", !store.TryValidateDeletion(wrongId, out _, out _));
 
+        // Entries the scene cannot read are counted, so the editor can keep the file before a save drops them.
+        var mixed = Path.Combine(dir, "mixed-scene.json");
+        File.WriteAllText(mixed, InsertSceneEntries(SceneFile.ToJson(workspace),
+            "{ \"Name\": \"Later\", \"Kind\": \"Hologram\", \"Position\": [0, 1, 0], \"Rotation\": [0, 0, 0] }, { \"Name\": \"NoPosition\", \"Rotation\": [0, 0, 0] }"));
+        report.Check("Scene: entries that cannot be read (an unknown kind, no position) are counted as skipped, the rest load",
+            SceneFile.TryLoadScene(mixed, null, out var mixedScene, out var mixedError) && mixedScene.Skipped == 2 && mixedScene.Parts.Count == workspace.Parts.Count,
+            mixedError ?? $"skipped {mixedScene.Skipped}, parts {mixedScene.Parts.Count}");
+
         report.Check("Delete: validated", store.TryValidateDeletion(project, out var folder, out error), error);
         report.Check("Delete: project deleted", store.TryDeleteProject(project, out error), error);
         report.Check("Delete: folder gone and not listed", !Directory.Exists(folder) && store.ListProjects().All(p => p.Id != project.Id));

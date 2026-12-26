@@ -51,6 +51,12 @@ public sealed class InputManager
     public float PartMoveY { get; private set; }
     public bool DeleteSelectedPartPressed { get; private set; }
     public bool DuplicateSelectedPartPressed { get; private set; }
+
+    /// <summary>Ctrl+C (Command+C on macOS): the UI section copies the selected GUI element.</summary>
+    public bool CopyPressed { get; private set; }
+
+    /// <summary>Ctrl+V (Command+V on macOS): the UI section pastes the copied GUI element.</summary>
+    public bool PastePressed { get; private set; }
     public bool EnterPressed { get; private set; }
     public bool EscapePressed { get; private set; }
 
@@ -91,13 +97,22 @@ public sealed class InputManager
     /// <summary>Ctrl+Shift+G (Command+Shift+G on macOS): dissolve the selected World panel group.</summary>
     public bool UngroupPressed { get; private set; }
 
+    /// <summary>F3: show or hide the render statistics overlay (editor and Play; the game still sees the key).</summary>
+    public bool StatisticsTogglePressed { get; private set; }
+
+    /// <summary>F5: start (Immersive; with Shift, Debug Play) or stop Play. The game still sees the key.</summary>
+    public bool PlayKeyPressed { get; private set; }
+
+    /// <summary>F11 while playing: fullscreen or back to the window. The game still sees the key.</summary>
+    public bool FullscreenKeyPressed { get; private set; }
+
     /// <summary>This frame's keyboard and mouse as Lua scripts see them (one snapshot shared by every script).</summary>
     public ScriptInputState ScriptInput { get; } = new();
 
     internal void BeginFrame(GameWindow window)
     {
         var keyboard = window.KeyboardState;
-        ScriptInputSampler.Sample(keyboard, window.MouseState, ScriptInput);
+        ScriptInputSampler.Sample(keyboard, window.MouseState, ScriptInput, _textInput);
 
         EnterPressed = keyboard.IsKeyPressed(Keys.Enter);
         EscapePressed = keyboard.IsKeyPressed(Keys.Escape);
@@ -106,6 +121,9 @@ public sealed class InputManager
         ArrowUpPressed = keyboard.IsKeyPressed(Keys.Up);
         ArrowDownPressed = keyboard.IsKeyPressed(Keys.Down);
         TabPressed = keyboard.IsKeyPressed(Keys.Tab);
+        StatisticsTogglePressed = keyboard.IsKeyPressed(Keys.F3);
+        PlayKeyPressed = keyboard.IsKeyPressed(Keys.F5);
+        FullscreenKeyPressed = keyboard.IsKeyPressed(Keys.F11);
         TextBackspacePressed = keyboard.IsKeyPressed(Keys.Backspace);
         RotatePartPressed = false;
         RotatePartDeltaY = 0f;
@@ -136,6 +154,8 @@ public sealed class InputManager
         GroupPressed = shortcuts.Group;
         UngroupPressed = shortcuts.Ungroup;
         DuplicateSelectedPartPressed = shortcuts.Duplicate;
+        CopyPressed = shortcuts.Copy;
+        PastePressed = shortcuts.Paste;
         UndoPressed = shortcuts.Undo;
         RedoPressed = shortcuts.Redo;
         SaveProjectPressed = shortcuts.Save;

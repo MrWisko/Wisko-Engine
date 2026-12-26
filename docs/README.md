@@ -1,33 +1,38 @@
 # Wisko documentation
 
-**Using Wisko**
+## Start here
 
-- [The editor](editor.md): projects, the camera, selecting and transforming Parts, the baseplate, the World panel, Play.
-- [Graphics](graphics.md): the Universal and Classic renderers, materials, lights, the Environment & Graphics panel.
-- [Animation](animation.md): importing animated models, the Animation panel, playing clips from Lua.
+- [Getting started](getting-started.md): install, choose a workspace, make a project, Play.
+- [Installation](installation.md): system requirements, the installer, PowerShell, upgrading and uninstalling.
+- [Known limitations](known-limitations.md)
 
-**Scripting in Lua**
+## Using Wisko
 
-- [Lua scripting API](lua-api.md): the core API with examples.
-- [Lua gameplay systems](lua-gameplay-systems.md): navigation, perception, game time, saved games, cameras, particles
-  and the optional `Wisko.*` modules.
-- [Text chat](chat.md): building a chat for your game, text boxes, the optional chat window.
-- [Script limits](lua-limits.md): the instruction budget, the memory limit and other bounds.
+- [Workspaces, projects and backups](workspaces-and-projects.md): the workspace, the project hub, backups and
+  restoring, moving projects.
+- [The editor](editor.md): the camera and controls, Parts and models, selecting and transforming, saving, Play.
+- [Importing assets](importing.md): models, textures and sounds.
+- [The GUI editor](gui.md): menus, HUDs and dialogs.
+- [Graphics](graphics.md): renderers, materials, textures, lights, shadows and post-processing.
+- [Physics](physics.md): anchoring, colliders, collisions, forces and joints.
+- [Animation](animation.md): rigged models, clips, blending and events.
+- [Audio](audio.md): sound files, the Audio panel and the mixer.
+- [Sprites, particles and 2D drawing](world-2d-and-particles.md)
+- [Decals](decals.md)
+- [Exporting a game](export.md): standalone Windows games as a folder, ZIP or installer.
 
-**Platforms**
+## Lua scripting
+
+- [Lua API](lua-api.md): the scripting guide, with examples.
+- [Lua API reference](lua-api/WISKO-LUA-API-REFERENCE.md) and [GUI component reference](lua-api/WISKO-GUI-COMPONENT-REFERENCE.md),
+  generated from the engine (plus [LuaLS definitions](lua-api/wisko.d.lua) for editors).
+- [Gameplay systems](lua-gameplay-systems.md): navigation, dialogue, quests, inventory and more.
+- [Chat](chat.md): building a text chat.
+- [Lua limits](lua-limits.md): the instruction budget and memory limit.
+
+## Platforms and development
 
 - [Windows](windows.md): the desktop app, frame pacing, anti-aliasing.
-- [macOS](macos.md): status, how Wisko runs on a Mac, and the known differences from Windows.
-
-**For developers and testers**
-
-- [Building and testing](../README.md#building-from-source): the SDK, building, running and the test suite
-  ([Tests/Wisko.Tests](../Tests/Wisko.Tests/README.md)).
-- [Windows packaging](../packaging/windows/README.md): the installer and the portable zip, and how to test them.
-- [Real-Mac checklist](macos-real-mac-checklist.md): getting the tested app and testing it by hand on a Mac.
-- [Distribution and signing](distribution-and-signing.md): what unsigned builds look like to people, and what signing
-  and notarization would change.
-- [Contributing](../CONTRIBUTING.md) and [security](../SECURITY.md).
-
-**Examples** (in [`examples/`](../examples)): the Gameplay Basics Demo, the Gameplay Systems Showcase, the Animation demo,
-the Graphics Showcase, and a custom chat ([`examples/chat/CustomChat.lua`](../examples/chat/CustomChat.lua)).
+- [macOS](macos.md): development is temporarily suspended.
+- [Building from source](building.md) and the [code style guide](code-style.md).
+- [Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md) · [Changelog](../CHANGELOG.md)

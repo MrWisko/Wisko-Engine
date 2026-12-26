@@ -161,6 +161,8 @@ public sealed partial class LuaScriptRuntime
     // A script's handles go with it (faulted, released, its object destroyed, stopped).
     private void RemoveOwned(LuaScriptInstance instance)
     {
+        // What the generated API holds for it (its functions, tweens, actions...).
+        _apiContext.ReleaseOwned(instance);
         if (_owned.Count == 0)
         {
             return;
@@ -431,6 +433,26 @@ public sealed partial class LuaScriptRuntime
                     case "Enabled": lua.PushBoolean(emitter.Enabled); return 1;
                     case "Count": lua.PushInteger(emitter.Count); return 1;
                     case "Exists": lua.PushBoolean(true); return 1;
+                    case "Texture":
+                        if (emitter.Texture is { } texture)
+                        {
+                            lua.PushString(texture);
+                        }
+                        else
+                        {
+                            lua.PushNil();
+                        }
+
+                        return 1;
+                    case "FrameMode": lua.PushString(emitter.FrameMode.ToString()); return 1;
+                    case "Columns": lua.PushInteger(emitter.Columns); return 1;
+                    case "Rows": lua.PushInteger(emitter.Rows); return 1;
+                    case "Frame": lua.PushInteger(emitter.Frame); return 1;
+                    case "Spin": lua.PushNumber(emitter.Spin); return 1;
+                    case "TrailFade": lua.PushNumber(emitter.TrailFade); return 1;
+                    case "Additive": lua.PushBoolean(emitter.Additive); return 1;
+                    case "Lit": lua.PushBoolean(emitter.Lit); return 1;
+                    case "RandomRotation": lua.PushBoolean(emitter.RandomRotation); return 1;
                     default: lua.PushNil(); return 1;
                 }
 
@@ -452,13 +474,130 @@ public sealed partial class LuaScriptRuntime
                     case "MaxParticles": emitter.MaxParticles = (int)global::System.Math.Clamp(lua.ToNumber(4), 1d, ParticleEmitter.MaxParticlesPerEmitter); break;
                     case "FollowCamera": emitter.FollowCamera = lua.ToBoolean(4); break;
                     case "Enabled": emitter.Enabled = lua.ToBoolean(4); break;
+                    case "Columns": emitter.Columns = (int)global::System.Math.Clamp(lua.ToNumber(4), 1d, 64d); break;
+                    case "Rows": emitter.Rows = (int)global::System.Math.Clamp(lua.ToNumber(4), 1d, 64d); break;
+                    case "Frame": emitter.Frame = (int)global::System.Math.Clamp(lua.ToNumber(4), 0d, 4095d); break;
+                    case "Spin": emitter.Spin = global::System.Math.Clamp(number, -3600f, 3600f); break;
+                    case "TrailFade": emitter.TrailFade = global::System.Math.Clamp(number, 0f, 1f); break;
+                    case "Additive": emitter.Additive = lua.ToBoolean(4); break;
+                    case "Lit": emitter.Lit = lua.ToBoolean(4); break;
+                    case "RandomRotation": emitter.RandomRotation = lua.ToBoolean(4); break;
+                    case "Texture":
+                        if (lua.Type(4) != LuaType.String)
+                        {
+                            emitter.Texture = null;
+                            break;
+                        }
+
+                        var texturePath = lua.ToString(4, false) ?? string.Empty;
+                        if (ParticleTextureProblem(texturePath) is { } textureProblem)
+                        {
+                            return Answer(lua, textureProblem);
+                        }
+
+                        emitter.Texture = texturePath.Replace('\\', '/');
+                        break;
+                    case "FrameMode":
+                        if (!Enum.TryParse<ParticleFrameMode>(lua.ToString(4, false), ignoreCase: true, out var mode) || !Enum.IsDefined(mode)
+                            || int.TryParse(lua.ToString(4, false), out _))
+                        {
+                            return Answer(lua, "ParticleEmitter.FrameMode must be \"OverLife\", \"Random\" or \"Fixed\"");
+                        }
+
+                        emitter.FrameMode = mode;
+                        break;
                     default: return Answer(lua, $"{key} cannot be set");
                 }
 
                 return Answer(lua, null);
+            case "pcurve":
+            {
+                // key at 3, the key count at 4, then time, value (or time, r, g, b) per key.
+                var curve = lua.ToString(3, false);
+                var count = (int)global::System.Math.Clamp(lua.ToNumber(4), 0d, 8d);
+                var at = 5;
+                if (curve == "ColorOverLife")
+                {
+                    var keys = new List<(float, Vector3)>();
+                    for (var k = 0; k < count; k++, at += 4)
+                    {
+                        keys.Add(((float)lua.ToNumber(at), VectorAt(lua, at + 1)));
+                    }
+
+                    emitter.ColorOverLife = keys;
+                }
+                else
+                {
+                    var keys = new List<(float, float)>();
+                    for (var k = 0; k < count; k++, at += 2)
+                    {
+                        keys.Add(((float)lua.ToNumber(at), (float)lua.ToNumber(at + 1)));
+                    }
+
+                    if (curve == "AlphaOverLife")
+                    {
+                        emitter.AlphaOverLife = keys;
+                    }
+                    else
+                    {
+                        emitter.SizeOverLife = keys;
+                    }
+                }
+
+                return Answer(lua, null);
+            }
+
+            case "pcurveget":
+            {
+                var curve = lua.ToString(3, false);
+                lua.NewTable();
+                if (curve == "ColorOverLife")
+                {
+                    for (var k = 0; k < emitter.ColorOverLife.Count; k++)
+                    {
+                        var (time, color) = emitter.ColorOverLife[k];
+                        lua.NewTable();
+                        lua.PushNumber(time);
+                        lua.RawSetInteger(-2, 1);
+                        lua.PushString(ScriptObjectAccess.ToHex(color));
+                        lua.RawSetInteger(-2, 2);
+                        lua.RawSetInteger(-2, k + 1);
+                    }
+                }
+                else
+                {
+                    var keys = curve == "AlphaOverLife" ? emitter.AlphaOverLife : emitter.SizeOverLife;
+                    for (var k = 0; k < keys.Count; k++)
+                    {
+                        lua.NewTable();
+                        lua.PushNumber(keys[k].Time);
+                        lua.RawSetInteger(-2, 1);
+                        lua.PushNumber(keys[k].Value);
+                        lua.RawSetInteger(-2, 2);
+                        lua.RawSetInteger(-2, k + 1);
+                    }
+                }
+
+                return 1;
+            }
+
             default:
                 return Answer(lua, "unknown particle request");
         }
+    }
+
+    // A particle texture is a project image path: relative, inside the project, a format the engine reads.
+    private static string? ParticleTextureProblem(string path)
+    {
+        if (path.Length == 0 || path.Length > 260 || path.Contains("..", StringComparison.Ordinal) || Path.IsPathRooted(path) || path.Contains(':'))
+        {
+            return $"\"{path}\" is not a project image path (e.g. \"Assets/Textures/smoke.png\")";
+        }
+
+        var extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        return Wisko.Engine.Assets.ProjectTextureImporter.Extensions.Contains(extension)
+            ? null
+            : $"\"{path}\": particle textures are images ({string.Join(", ", Wisko.Engine.Assets.ProjectTextureImporter.Extensions)})";
     }
 
     private static Vector3 Abs(Vector3 v) => new(MathF.Abs(v.X), MathF.Abs(v.Y), MathF.Abs(v.Z));
@@ -1330,7 +1469,7 @@ public sealed partial class LuaScriptRuntime
 
                 break;
             case LuaType.Table:
-                var length = (int)global::System.Math.Min(lua.RawLen(index), int.MaxValue);
+                var length = lua.RawLen(index);
                 var keys = 0;
                 var onlyStrings = true;
                 lua.PushNil();

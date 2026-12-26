@@ -74,19 +74,12 @@ internal sealed class GuiScriptBridge(GuiRuntime? gui)
             return "UI.Create is not available here (no Play GUI)";
         }
 
-        GuiElement element = type switch
+        if (!GuiElementFactory.TryParse(type, out var elementType))
         {
-            "Frame" => new GuiFrame(),
-            "Text" => new GuiText(),
-            "Button" => new GuiButton(),
-            "Image" => new GuiImage(),
-            "TextBox" => new GuiTextBox(),
-            _ => null!
-        };
-        if (element is null)
-        {
-            return $"UI.Create: unknown type \"{(type.Length > 40 ? type[..40] + "..." : type)}\" (use \"Frame\", \"Text\", \"Button\", \"Image\" or \"TextBox\")";
+            return $"UI.Create: unknown type \"{(type.Length > 40 ? type[..40] + "..." : type)}\" (use {string.Join(", ", GuiElementFactory.Names.Select(n => "\"" + n + "\""))})";
         }
+
+        var element = GuiElementFactory.Create(elementType);
 
         if (name is not null && name.Length > MaxNameLength)
         {

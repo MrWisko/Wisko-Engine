@@ -313,11 +313,14 @@ internal static class MacFixPassChecks
             TransientBudget.Affordable(0, pool, reserve, 6) == 0 && TransientBudget.Affordable(600, reserve, reserve, 6) == 0
             && TransientBudget.Affordable(100, 1000 + reserve, reserve, 6) == 96 && TransientBudget.Query(uint.MaxValue - 5, reserve) == uint.MaxValue);
 
-        report.Check("MSAA (bgfx): 2x and 4x set the swap chain's MSAA flag, anything else none; reset keeps only vsync; default 4x",
+        // Reset flags: vsync, and (Universal Graphics M3) maximum anisotropy, which only samplers asking for it use (the
+        // Universal renderer's material textures; Classic's samplers do not). MSAA is never a reset flag.
+        report.Check("MSAA (bgfx): 2x and 4x set the swap chain's MSAA flag, anything else none; reset keeps vsync and max anisotropy, no MSAA bits; default 4x",
             BgfxDevice.SwapChainFlagsFor(0) == 0 && BgfxDevice.SwapChainFlagsFor(3) == 0 && BgfxDevice.SwapChainFlagsFor(8) == 0
             && BgfxDevice.SwapChainFlagsFor(4) == (uint)global::Bgfx.bgfx.SwapChainFlags.MsaaX4
             && BgfxDevice.SwapChainFlagsFor(2) == (uint)global::Bgfx.bgfx.SwapChainFlags.MsaaX2
-            && BgfxDevice.DeviceResetFlags == (uint)global::Bgfx.bgfx.ResetFlags.Vsync
+            && BgfxDevice.DeviceResetFlags == (uint)(global::Bgfx.bgfx.ResetFlags.Vsync | global::Bgfx.bgfx.ResetFlags.Maxanisotropy)
+            && (BgfxDevice.DeviceResetFlags & (uint)global::Bgfx.bgfx.ResetFlags.MsaaMask) == 0
             && new EngineApplicationSettings { Title = "t", ProjectsRootPath = dir }.BgfxMsaaSamples == 4);
 
         report.Check("Frame pacing: OpenGL on macOS presents with vsync; Windows OpenGL (compositor pacer) and bgfx are unchanged",

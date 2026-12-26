@@ -61,7 +61,7 @@ internal readonly record struct UiClip(float X, float Y, float Width, float Heig
 }
 
 /// <summary>Backend texture id for a UI image (a GL texture name or a bgfx texture handle index).</summary>
-internal readonly record struct UiTexture(int Id);
+internal readonly record struct UiTexture(int Id, int Width = 0, int Height = 0);
 
 /// <summary>
 /// Batched 2D drawing in logical px (top-left origin) used by the Project Hub and name prompt.
@@ -174,6 +174,12 @@ internal interface IUiBackend
     UiTexture CreateTexture(byte[] rgba, int width, int height);
 
     void DestroyTexture(UiTexture texture);
+
+    /// <summary>
+    /// The game GUI's canvas drawing with <paramref name="fonts"/>' atlas, or null when the
+    /// backend has none: the GUI is then drawn by <see cref="Gui.GuiRenderer"/> (square corners, no shadows or gradients).
+    /// </summary>
+    Gui.IGuiCanvas? CreateGuiCanvas(FontLibrary fonts) => null;
 }
 
 /// <summary>Text helpers shared by the screen UI.</summary>

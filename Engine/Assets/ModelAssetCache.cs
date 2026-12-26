@@ -18,6 +18,12 @@ public sealed class ModelAssetCache : IDisposable
     /// <summary>Folder of the open project; null for an unnamed (in-memory) world, which cannot own assets.</summary>
     public string? ProjectRoot { get; private set; }
 
+    /// <summary>
+    /// An exported game's cooked models folder (<see cref="CookedModelFile"/>): models load from there,
+    /// without Assimp. Null in the editor, which decodes the original files. Set it after <see cref="SetProject"/>.
+    /// </summary>
+    public string? CookedFolder { get; set; }
+
     /// <summary>Number of asset paths currently cached (including ones that failed to load).</summary>
     public int Count => _assets.Count;
 
@@ -91,9 +97,66 @@ public sealed class ModelAssetCache : IDisposable
         _decoder = null;
     }
 
+    /// <summary>
+    /// Decodes a project model's original file with Assimp, as the editor does, without caching it (the exporter cooks
+    /// what this returns). Null with the reason when it cannot be decoded.
+    /// </summary>
+    public ImportedModel? DecodeOriginal(string assetPath, out string? error)
+    {
+        error = null;
+        if (ProjectRoot is null
+            || !ProjectAssetPaths.TryNormalize(assetPath, out var key)
+            || !ProjectAssetPaths.TryResolve(ProjectRoot, key, out var fullPath))
+        {
+            error = "not a path inside the project's Assets folder";
+            return null;
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            error = "file not found";
+            return null;
+        }
+
+        if (!TryGetDecoder(out var decoder, out var decoderError))
+        {
+            error = decoderError;
+            return null;
+        }
+
+        try
+        {
+            var log = new ModelFileAccessLog(Path.Combine(ProjectRoot, ProjectAssetPaths.AssetsFolder));
+            var model = decoder.Import(fullPath, log);
+            if (model.Bounds.IsEmpty)
+            {
+                error = "contains no 3D geometry";
+                return null;
+            }
+
+            return model;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return null;
+        }
+    }
+
     private ModelAsset? TryDecode(string key, string fullPath, out string? error)
     {
         error = null;
+        if (CookedFolder is not null && TryLoadCooked(key, fullPath, out error) is { } cooked)
+        {
+            return cooked;
+        }
+
+        if (CookedFolder is not null && !File.Exists(fullPath))
+        {
+            Log($"Could not load {key}: {error}");
+            return null;
+        }
+
         if (!File.Exists(fullPath))
         {
             error = "file not found";
@@ -139,6 +202,35 @@ public sealed class ModelAssetCache : IDisposable
 
         Log($"Could not load {key}: {error}");
         return null;
+    }
+
+    // An exported game: the model's cooked copy (no Assimp). Null with the reason when it is missing or unreadable.
+    private ModelAsset? TryLoadCooked(string key, string fullPath, out string? error)
+    {
+        error = null;
+        var cookedPath = Path.Combine(CookedFolder!, key.Replace('/', Path.DirectorySeparatorChar) + CookedModelFile.Extension);
+        if (!File.Exists(cookedPath))
+        {
+            error = "the game has no cooked copy of this model";
+            return null;
+        }
+
+        try
+        {
+            var model = CookedModelFile.ReadFile(cookedPath, ProjectRoot!, fullPath);
+            if (model.Bounds.IsEmpty)
+            {
+                error = "contains no 3D geometry";
+                return null;
+            }
+
+            return new ModelAsset(key, model);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or EndOfStreamException)
+        {
+            error = $"its cooked copy could not be read ({ex.Message})";
+            return null;
+        }
     }
 
     private bool TryGetDecoder(out AssimpModelImporter decoder, out string error)

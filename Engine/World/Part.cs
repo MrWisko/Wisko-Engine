@@ -67,6 +67,24 @@ public sealed class Part
     /// </summary>
     public bool IsTrigger { get; set; }
 
+    /// <summary>Physics: its collision shape (<see cref="ColliderShape"/>; Default = as before 1.0).</summary>
+    public ColliderShape Collider { get; set; }
+
+    /// <summary>
+    /// Physics: touches with it are reported to scripts (OnTouched, triggers). Off: it still collides, but
+    /// no touch events are raised for it and triggers do not see it.
+    /// </summary>
+    public bool CanTouch { get; set; } = true;
+
+    /// <summary>Physics: raycasts and overlap queries find it. Off: queries pass through it (it still collides).</summary>
+    public bool CanQuery { get; set; } = true;
+
+    /// <summary>
+    /// Physics: continuous collision for a fast moving body (it is swept between steps, so it cannot pass
+    /// through thin walls). Costs a little more; only matters while it is not anchored.
+    /// </summary>
+    public bool ContinuousCollision { get; set; }
+
     /// <summary>Physics: surface friction from 0 (slippery) to 1 (grippy); values outside are clamped, NaN is the default.</summary>
     public float Friction
     {
@@ -144,4 +162,31 @@ public sealed class Part
     /// none. Saved in Scene.json.
     /// </summary>
     public Graphics.PartLight? Light { get; set; }
+
+    /// <summary>Shown as a 2D picture or text in the world instead of its shape (null: its shape).</summary>
+    public PartSprite? Sprite { get; set; }
+
+    /// <summary>
+    /// The Canvas2D picture scripts draw on, shown by its sprite when the sprite is a canvas. Runtime only:
+    /// never saved, cleared when Play stops; a canvas sprite in Edit Mode shows a placeholder.
+    /// </summary>
+    public Graphics.Canvas2D? CanvasImage { get; set; }
+
+    /// <summary>Its particle effect (the Particles panel, object.Particles in Play; null: none).</summary>
+    public PartParticles? Particles { get; set; }
+
+    /// <summary>
+    /// Material slots that use shared materials (Assets/Materials/*.material.json; null: none). The slot's
+    /// own material holds a copy that the editor keeps in step with the shared one.
+    /// </summary>
+    public IReadOnlyList<Graphics.MaterialLink>? MaterialLinks { get; set; }
+
+    /// <summary>A reflection probe whose area is this Part's box (null: none).</summary>
+    public PartReflectionProbe? ReflectionProbe { get; set; }
+
+    /// <summary>Pictures projected onto its surface (null or empty: none), oldest first.</summary>
+    public IReadOnlyList<PartDecal>? Decals { get; set; }
+
+    /// <summary>The sound it plays (a project WAV file), or null.</summary>
+    public PartSound? Sound { get; set; }
 }

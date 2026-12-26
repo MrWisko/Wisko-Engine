@@ -5,20 +5,10 @@ panel, and Play.
 
 ## Projects
 
-The **Project Hub** opens first. It lists your projects (with a picture of each, taken when you last left it) and a
-**History** of worlds you opened, including ones deleted through Wisko.
-
-**A new world.** **New World** shows each template (Classic, Testing World) as a picture of the world it creates.
-
-- A click picks a template; the arrow keys and Tab move between templates and Enter picks one; Escape goes back.
-- Pointing at a card highlights it, as the keyboard focus does.
-- In a small window the cards stack and shrink to fit.
-
-**Where projects live.** `Documents\Wisko\Projects` in your user profile (macOS: `~/Documents/Wisko/Projects`). Start
-Wisko with `--projects <folder>` to use another folder (portable use, tests); the History is then kept next to that
-folder. A project is an ordinary folder: `Scene.json`, `Atmosphere.json`, `UI.json`, `Graphics.json` (when the project
-has graphics settings), `project.json` and `Assets/` (scripts, models, textures). Game saves made by scripts go to its
-`Saves/` folder.
+Projects live in your workspace's `Projects` folder; the hub lists them, makes new ones from templates, and backs
+them up and restores them. See [Workspaces, projects and backups](workspaces-and-projects.md). A project is an ordinary
+folder: `Scene.json`, `Atmosphere.json`, `UI.json`, `Graphics.json` (when the project has graphics settings),
+`project.json` and `Assets/` (scripts, models, textures, sounds). Game saves made by scripts go to its `Saves/` folder.
 
 **Saving and leaving.** Save Project (project menu) writes the project. Leaving with unsaved changes (Leave to Hub or
 closing the window) asks **Save | Don't Save | Cancel**:
@@ -52,6 +42,21 @@ The camera keys are physical key positions: on AZERTY, W A S D are the keys labe
 | Right mouse button + drag | Look around |
 | Shift | Move faster |
 | Mouse wheel | Fly forward / back |
+
+## Adding Parts and models
+
+**Add Meshes** (Cube, Cylinder, Wedge, Sphere, Pyramid) and **Import Model…** place the new object where the centre of
+the 3D View looks, selected:
+
+- Looking at the baseplate or a Part, it **rests on it** there, as if dragged onto it (on a slope too).
+- Looking at a wall or the underside of something, it goes against it and then down onto whatever is below.
+- It is never placed inside another Part. Looking at the ground right beside one, it moves towards you until it stands
+  beside it; only where there is no room for that does it go on top of it.
+- Invisible objects (a light's marker) are looked through, and so is an object the camera is inside (a large model).
+- Looking at nothing (the sky, past the baseplate's edge, or empty space in a world without a baseplate), it floats in
+  front of the camera; a model is placed far enough away to fit in view.
+
+Add Light keeps its own rule: in front of the camera, at least 3 studs above the ground.
 
 ## Selecting and transforming
 
@@ -106,10 +111,11 @@ delete it.
 - **Delete it:** press **Delete** or **Backspace**, or choose **Delete** from the row's right-click menu. It is one undo
   step.
 - **Without a baseplate:** nothing is drawn or listed there; in Play nothing collides with it (unanchored Parts fall);
-  Lua raycasts that would hit it hit nothing; dragging no longer rests on it, and new Parts are no longer kept above it.
+  Lua raycasts that would hit it hit nothing; dragging no longer rests on it, and new Parts no longer land on it (or
+  are kept above it).
 - The world is saved without it, and reopening or pressing Play never brings it back. `Scene.json` changes form only
   for such a world: `{"Environment": {"Baseplate": false}, "Parts": [...]}`; a world with its baseplate is saved as a
-  plain list of Parts, as before. Wisko versions before 0.1.0 cannot open a world saved without a baseplate.
+  plain list of Parts, as before.
 
 ## The World panel
 
@@ -134,3 +140,31 @@ imports models, leaves to the Hub and deletes the project.
 **Play** runs the world: physics starts, the scripts run (see [lua-api.md](lua-api.md)), and the game GUI appears.
 **Stop** (or Escape) restores the world exactly as it was before Play. In Play, Escape first stops typing in a text box;
 the next Escape stops Play.
+
+Since Wisko 1.0.0 there are two ways to play:
+
+| | How | What you see |
+|---|---|---|
+| **Immersive Play** | the **Play** button, **F5**, or Project ▸ Play Immersive | the game alone in the window: no toolbar, panels, tabs, Output, selection outlines or gizmos. The game GUI uses the whole window. |
+| **Debug Play** | **Shift+click Play**, **Shift+F5**, or Project ▸ Debug Play | the game inside the editor, every panel visible (the World panel, Output, Physics, Animation…), as before 1.0.0. |
+
+- **Esc** always returns to the editor. In a game text box it first stops typing.
+- **F5** while playing stops Play too.
+- **F11** while playing switches between fullscreen and the window. **Project ▸ Fullscreen Immersive Play (F11)**
+  makes Immersive Play start fullscreen; choose it again to turn it off. Leaving Play always gives the window back as
+  it was, in the same place and size.
+- **How it goes fullscreen** is set per computer in Environment & Graphics ▸ Rendering ▸ 3D VIEW (THIS COMPUTER) ▸
+  **Fullscreen**:
+  - **Exclusive** (the default): the monitor shows only the game. **Screen mode** is **Current** (the desktop's mode,
+    as before) or one of the monitor's modes (a size and refresh rate), which the monitor switches to until Play ends.
+  - **Borderless window**: a window without a border covers the monitor. The screen mode never changes, so switching to
+    other programs is quick.
+  - Both are saved with your editor preferences, not the project.
+  - In Play the choice is read-only; it applies the next time Play goes fullscreen.
+  - A saved mode the monitor no longer offers falls back to Current.
+- **F3** shows the statistics overlay in both modes.
+- **Who gets the keys and the mouse:**
+  - In Immersive Play, every other key and click belongs to the game: editor shortcuts (Ctrl+Z, Ctrl+S, Delete, R…)
+    and selection do nothing.
+  - In Debug Play, the editor's panels keep the mouse while it is over them.
+  - The game also receives F3, F5 and F11.

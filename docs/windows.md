@@ -9,6 +9,7 @@ Windows runs the editor on the OpenGL renderer (3.3 core, forward-compatible con
 powershell -ExecutionPolicy Bypass -File scripts\build-windows-app.ps1            # dist\Wisko\Wisko.exe
 powershell -ExecutionPolicy Bypass -File scripts\build-windows-app.ps1 -Install   # + per-user copy and desktop shortcut
 powershell -ExecutionPolicy Bypass -File scripts\build-windows-app.ps1 -Package   # + example projects, portable zip, installer
+& .\scripts\update-developer-install.ps1                                      # update Wisko 1.0.0 Developer Test
 ```
 
 `-Package` makes the release files (the installer needs Inno Setup 6); see
@@ -26,22 +27,34 @@ GUI subsystem, icon, no administrator manifest, no absolute paths in the runtime
 the **Wisko** shortcut on the desktop. It only ever replaces an earlier copy of the app, refuses while Wisko is running
 from it, and never replaces a `Wisko` shortcut that opens something else. Projects, history and logs live outside the app
 folder, so updating or removing the app keeps them. To remove the app, delete `%LOCALAPPDATA%\Programs\Wisko` and the
-shortcut.
+shortcut. `-Install` refuses a development version (one with a `-`, such as 1.0.0-dev), so the public install is never
+replaced by a development build.
+
+### The developer installation
+
+**Wisko 1.0.0 Developer Test** (`%LOCALAPPDATA%\Programs\Wisko 1.0.0 Developer Test`, Start menu and desktop entries of
+that name, projects in `%USERPROFILE%\Documents\Wisko 1.0.0\Projects`) is the one Windows development installation.
+Every validated engine update goes into it with `scripts\update-developer-install.ps1`. From a clean, committed tree,
+the script builds the editor with a build stamp (build id, source commit, branch, time). It moves the current
+installation to `%USERPROFILE%\WiskoBackups\Wisko 1.0.0 Developer Test\`, then installs and verifies the new one,
+file by file. If any check fails, it puts the old one back. **About Wisko** (Hub ⓘ, or Project ▸ About Wisko…), the
+Hub's bottom line and `Wisko.exe --build-info` show which build and commit are installed.
 
 Known limitations:
 
 - Not code-signed. A copy downloaded from elsewhere can get a SmartScreen warning; a locally built one does not. The
   installer has been tested only as isolated test builds on a development computer with Windows 11: silently, and
   once interactively (wizard and finished page); not yet on a clean computer.
-- Wisko 0.1.0 supports Windows 11, the only version tested. Windows 10 1809 or later is not blocked (the installer
+- Wisko supports Windows 11, the only version tested. Windows 10 1809 or later is not blocked (the installer
   accepts it and Wisko does not check the version), but it is not verified and not advertised as supported.
-- The bundled .NET runtime is the version the SDK ships with (10.0.13 with SDK 10.0.402) and does not update with
-  Windows Update. Rebuild to pick up .NET fixes.
+- The bundled .NET runtime is the version the SDK ships with and does not update with Windows Update. Rebuild to pick up .NET fixes.
 - `Assimp64.dll` and `nfd.dll` (model import, file dialogs) need the Microsoft Visual C++ Redistributable (x64) 14.44
-  or later, which Wisko does not include. Without it, Wisko still runs: at start, and again when Import or a file
+  or later. The installer bundles Microsoft's DLLs (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`, from
+  Visual Studio's redistributable files) and puts them next to `Wisko.exe` only when Windows lacks runtime 14.44 or
+  later; the build script finds them with `vswhere`. The app folder and portable zip do not include them. Without it, Wisko still runs: at start, and again when Import or a file
   dialog is used, it explains what is missing and offers to open Microsoft's download link,
   https://aka.ms/vc14/vc_redist.x64.exe (nothing is downloaded or installed unless the person chooses to). The log
-  has one `[Startup] Visual C++ runtime:` line either way. The installer makes the same check.
+  has one `[Startup] Visual C++ runtime:` line either way, naming the DLL it found.
 - With no console, an error during startup (for example no OpenGL 3.3 driver) shows no message: the reason is in the
   log.
 - The package includes the PDB files (for line numbers in logged stack traces). Release builds map source paths to

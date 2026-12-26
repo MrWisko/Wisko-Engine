@@ -59,8 +59,8 @@ public sealed class SceneScript
 /// Every object given is a scene object scripts can find (Scene.Find / FindAll / FindById; Ids 1, 2, ... in the order
 /// given), scripted or not. An object still exists while it is in the given collection (when that is a live
 /// collection). Scripts change a Part directly; its transform changes are reported (<see cref="TransformWritten"/>)
-/// once per callback that made them, after it ran; its physics settings, velocities and impulses reach
-/// <paramref name="physics"/> (the session's world) at once.
+/// once per callback that made them, after it ran; its physics settings, velocities and impulses reach the physics
+/// world it was given at once.
 /// </para>
 /// <para>
 /// With a <see cref="GuiRuntime"/> (Play's copy of the GUI) scripts reach it through UI. Its Button clicks are queued
@@ -151,7 +151,7 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
     private long _presentVersion;
     private long _dispatchCount;
     private int _createdCount;
-    private bool _loading;
+    private readonly bool _loading;
     private bool _runningDestroys;
     private bool _disposed;
 
@@ -211,13 +211,18 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
             Camera = options.Camera,
             Atmosphere = options.Atmosphere,
             Graphics = options.Graphics,
+            Audio = options.Audio,
+            ResolveEffect = options.ResolveEffect,
+            SharedMaterials = options.SharedMaterials,
+            Game = options.Game,
             Gameplay = _gameplay,
             FixedDeltaTime = physics?.Settings.FixedTimestep ?? PhysicsSettings.Default.FixedTimestep,
 
             // require() (and object:AttachScript) find the project's own scripts: <project>/Assets/Scripts.
             ModuleRoot = string.IsNullOrEmpty(projectRoot)
                 ? null
-                : Path.Combine(projectRoot, ProjectAssetPaths.ScriptsFolder.Replace('/', Path.DirectorySeparatorChar))
+                : Path.Combine(projectRoot, ProjectAssetPaths.ScriptsFolder.Replace('/', Path.DirectorySeparatorChar)),
+            ProjectRoot = string.IsNullOrEmpty(projectRoot) ? null : projectRoot
         });
         _lua.CallbackCompleted = OnCallbackCompleted;
         _lua.SceneHost = this;
@@ -283,6 +288,7 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
             _gui.TextBoxSubmitted += OnTextBoxSubmitted;
             _gui.TextBoxFocusLost += OnTextBoxFocusLost;
             _gui.TextBoxFocused += OnTextBoxFocused;
+            _gui.ElementEvent += OnElementEvent;
         }
     }
 
@@ -385,6 +391,7 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
 
         BeginGameplayFrame(deltaTime, unscaledDeltaTime);
         _lua.AdvanceTime(deltaTime, unscaledDeltaTime);
+        _lua.UpdateApiSystems(_lua.DeltaTime, unscaledDeltaTime);
         if (_pendingGuiEvents.Count > 0)
         {
             var events = _pendingGuiEvents.ToArray();
@@ -399,6 +406,7 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
         _lua.DispatchChat();
         DispatchContacts();
         _lua.RunTimers();
+        _lua.RunApiCallbacks();
 
         // Scripts attached during this pass start with the next frame's.
         var count = _scripts.Count;
@@ -729,6 +737,7 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
             _gui.TextBoxSubmitted -= OnTextBoxSubmitted;
             _gui.TextBoxFocusLost -= OnTextBoxFocusLost;
             _gui.TextBoxFocused -= OnTextBoxFocused;
+            _gui.ElementEvent -= OnElementEvent;
         }
 
         _pendingGuiEvents.Clear();
@@ -826,13 +835,23 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
             GravityEnabled = from.GravityEnabled,
             CanCollide = from.CanCollide,
             IsTrigger = from.IsTrigger,
+            Collider = from.Collider,
+            CanTouch = from.CanTouch,
+            CanQuery = from.CanQuery,
+            ContinuousCollision = from.ContinuousCollision,
             Friction = from.Friction,
             MassOverride = from.MassOverride,
             Visible = from.Visible,
             Animation = from.Animation,
             Material = from.Material,
             ModelMaterials = from.ModelMaterials,
-            Light = from.Light
+            Light = from.Light,
+            Sound = from.Sound,
+            Sprite = from.Sprite,
+            Decals = from.Decals,
+            ReflectionProbe = from.ReflectionProbe,
+            Particles = from.Particles,
+            MaterialLinks = from.MaterialLinks
         };
         var sceneObject = new PartScriptObject(part, this) { Created = true };
         sceneObject.Data.CopyFrom(original.Data);
@@ -1717,6 +1736,16 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
         }
     }
 
+    // A Slider, Toggle or Dropdown changed by the player, a drag, the wheel, navigation: delivered to the scripts'
+    // connections (they run with this frame's API callbacks).
+    private void OnElementEvent(GuiElementEvent e)
+    {
+        if (!_disposed)
+        {
+            _lua.DeliverGuiElementEvent(e);
+        }
+    }
+
     private void OnTextBoxFocused(int id)
     {
         if (!_disposed)
@@ -1798,7 +1827,7 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
 
         public bool IsModel => part.Model is not null;
 
-        public IReadOnlyList<AnimationClip> AnimationClips => part.Model?.Asset?.Animation.Clips ?? (IReadOnlyList<AnimationClip>)[];
+        public IReadOnlyList<AnimationClip> AnimationClips => part.Model?.Asset?.Animation.Clips ?? [];
 
         public ModelAnimator? Animator => runtime._disposed ? null : runtime._animations.Get(part);
 
@@ -1899,6 +1928,10 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
                 "GravityEnabled" => part.GravityEnabled,
                 "CanCollide" => part.CanCollide,
                 "IsTrigger" => part.IsTrigger,
+                "Collider" => part.Collider.ToString(),
+                "CanTouch" => part.CanTouch,
+                "CanQuery" => part.CanQuery,
+                "ContinuousCollision" => part.ContinuousCollision,
                 "Friction" => (double)part.Friction,
                 "Mass" => (double)(part.MassOverride ?? PhysicsWorld.AutoMassOf(part, runtime._physics?.Settings) ?? 0f),
                 "Color" => ScriptObjectAccess.ToHex(part.Color),
@@ -2022,6 +2055,54 @@ public sealed partial class SceneScriptRuntime : IDisposable, IScriptSceneHost
                     }
 
                     part.IsTrigger = trigger;
+                    break;
+                case "Collider":
+                    if (value is not string colliderName
+                        || !Enum.TryParse<ColliderShape>(colliderName, ignoreCase: true, out var collider)
+                        || !Enum.IsDefined(collider) || int.TryParse(colliderName, out _))
+                    {
+                        return "Collider must be \"Default\", \"Box\", \"Sphere\", \"Capsule\", \"ConvexHull\", \"Mesh\", \"Compound\" or \"Auto\"";
+                    }
+
+                    part.Collider = collider;
+                    if (runtime._physics is { IsDisposed: false } colliderWorld)
+                    {
+                        // A model given its first collider joins the simulation now; one set back to Default leaves it.
+                        var simulated = colliderWorld.KindOf(part) is not null;
+                        var wants = PhysicsColliders.Resolve(part, PhysicsWorld.KindFor(part)) is not null;
+                        if (!simulated && wants)
+                        {
+                            colliderWorld.TryAddPart(part, out _);
+                            return null;
+                        }
+
+                        if (simulated && !wants)
+                        {
+                            colliderWorld.RemovePart(part);
+                            return null;
+                        }
+                    }
+
+                    break;
+                case "CanTouch" or "CanQuery" or "ContinuousCollision":
+                    if (value is not bool queryFlag)
+                    {
+                        return $"{key} must be true or false";
+                    }
+
+                    if (key == "CanTouch")
+                    {
+                        part.CanTouch = queryFlag;
+                    }
+                    else if (key == "CanQuery")
+                    {
+                        part.CanQuery = queryFlag;
+                    }
+                    else
+                    {
+                        part.ContinuousCollision = queryFlag;
+                    }
+
                     break;
                 case "GravityEnabled" or "CanCollide":
                     if (value is not bool flag)

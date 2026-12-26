@@ -59,7 +59,22 @@ public enum GuiElementType
     Image,
 
     /// <summary>A one-line text field the player types into (made by scripts with UI.Create("TextBox")).</summary>
-    TextBox
+    TextBox,
+
+    /// <summary>A box whose children scroll.</summary>
+    ScrollFrame,
+
+    /// <summary>A checkbox, switch or radio button with a label.</summary>
+    Toggle,
+
+    /// <summary>A value chosen by dragging a knob along a track.</summary>
+    Slider,
+
+    /// <summary>A bar filled to a value.</summary>
+    ProgressBar,
+
+    /// <summary>A button that opens a list of options to choose one.</summary>
+    Dropdown
 }
 
 public enum GuiHorizontalAlignment
@@ -108,7 +123,7 @@ public sealed class GuiCanvas : GuiNode
 /// keep values valid (see each property) and mark the document changed. Hovered / pressed are runtime states, never
 /// element data.
 /// </summary>
-public abstract class GuiElement : GuiNode
+public abstract partial class GuiElement : GuiNode
 {
     public const int DefaultZOrder = 1;
 
@@ -192,6 +207,7 @@ public abstract class GuiElement : GuiNode
         copy._size = _size;
         copy._anchorPoint = _anchorPoint;
         CopyTypeProperties(copy);
+        GuiPropertyRegistry.CopyExtended(this, copy);
         return copy;
     }
 
@@ -207,12 +223,36 @@ public abstract class GuiElement : GuiNode
         }
 
         field = value;
+        Revision++;
         Document?.Touch();
     }
+
+    /// <summary>As <see cref="Set{T}"/> for a value that changes only how the element is drawn (never its layout).</summary>
+    private protected void SetPaint<T>(ref T field, T value)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return;
+        }
+
+        field = value;
+        Revision++;
+        Document?.TouchPaint();
+    }
+
+    /// <summary>A paint-only change made without <see cref="SetPaint{T}"/> (a list replaced).</summary>
+    private protected void TouchPaint()
+    {
+        Revision++;
+        Document?.TouchPaint();
+    }
+
+    /// <summary>Counts this element's own changes (the renderer reuses its geometry while it is the same).</summary>
+    internal long Revision { get; private set; }
 }
 
 /// <summary>A rectangle of colour. Defaults: 200 x 100 px, dark grey (45, 48, 56), fully opaque.</summary>
-public sealed class GuiFrame : GuiElement
+public sealed partial class GuiFrame : GuiElement
 {
     public static readonly GuiColor DefaultBackgroundColor = new(45, 48, 56);
 
@@ -231,14 +271,14 @@ public sealed class GuiFrame : GuiElement
     public GuiColor BackgroundColor
     {
         get => _backgroundColor;
-        set => Set(ref _backgroundColor, value);
+        set => SetPaint(ref _backgroundColor, value);
     }
 
     /// <summary>0 (invisible) to 1 (opaque), clamped; not a number becomes 1.</summary>
     public float Opacity
     {
         get => _opacity;
-        set => Set(ref _opacity, float.IsNaN(value) ? 1f : global::System.Math.Clamp(value, 0f, 1f));
+        set => SetPaint(ref _opacity, float.IsNaN(value) ? 1f : global::System.Math.Clamp(value, 0f, 1f));
     }
 
     private protected override GuiElement CreateEmpty() => new GuiFrame();
@@ -255,7 +295,7 @@ public sealed class GuiFrame : GuiElement
 /// A picture from the project, stretched to its box: <see cref="Image"/> is a project-relative path inside Assets/ (a
 /// PNG or JPEG, e.g. "Assets/Images/Coin.png"); empty or unreadable draws nothing. Defaults: 100 x 100 px, no image.
 /// </summary>
-public sealed class GuiImage : GuiElement
+public sealed partial class GuiImage : GuiElement
 {
     private string _image = string.Empty;
 
@@ -272,7 +312,7 @@ public sealed class GuiImage : GuiElement
     public string Image
     {
         get => _image;
-        set => Set(ref _image, value ?? string.Empty);
+        set => SetPaint(ref _image, value ?? string.Empty);
     }
 
     private protected override GuiElement CreateEmpty() => new GuiImage();
@@ -283,7 +323,7 @@ public sealed class GuiImage : GuiElement
 /// <summary>
 /// A single line of text in its box (no background). Defaults: 200 x 50 px, "Text", white, 20 px, centred both ways.
 /// </summary>
-public sealed class GuiText : GuiElement
+public sealed partial class GuiText : GuiElement
 {
     public const int MinFontSize = 8;
     public const int MaxFontSize = 72;
@@ -315,7 +355,7 @@ public sealed class GuiText : GuiElement
     public GuiColor TextColor
     {
         get => _textColor;
-        set => Set(ref _textColor, value);
+        set => SetPaint(ref _textColor, value);
     }
 
     /// <summary>Pixels, 8 to 72 (clamped).</summary>
@@ -358,7 +398,7 @@ public sealed class GuiText : GuiElement
 /// A clickable box with its own centred label (no Text child). Defaults: 200 x 50 px, enabled, blue (52, 120, 246),
 /// "Button", white, 20 px. Hovered / pressed belong to the runtime, not to the element.
 /// </summary>
-public sealed class GuiButton : GuiElement
+public sealed partial class GuiButton : GuiElement
 {
     public static readonly GuiColor DefaultBackgroundColor = new(52, 120, 246);
 
@@ -387,7 +427,7 @@ public sealed class GuiButton : GuiElement
     public GuiColor BackgroundColor
     {
         get => _backgroundColor;
-        set => Set(ref _backgroundColor, value);
+        set => SetPaint(ref _backgroundColor, value);
     }
 
     /// <summary>The label. Null becomes empty.</summary>
@@ -400,7 +440,7 @@ public sealed class GuiButton : GuiElement
     public GuiColor TextColor
     {
         get => _textColor;
-        set => Set(ref _textColor, value);
+        set => SetPaint(ref _textColor, value);
     }
 
     /// <summary>Pixels, 8 to 72 (clamped).</summary>
@@ -429,7 +469,7 @@ public sealed class GuiButton : GuiElement
 /// characters. <see cref="Text"/> never holds line breaks or control characters and is never longer than
 /// <see cref="MaxLength"/> (Unicode scalar values). Focus, the caret and typing belong to the runtime, not to the element.
 /// </summary>
-public sealed class GuiTextBox : GuiElement
+public sealed partial class GuiTextBox : GuiElement
 {
     public const int DefaultMaxLength = 200;
     public const int MaxMaxLength = 1000;
@@ -457,7 +497,7 @@ public sealed class GuiTextBox : GuiElement
     public string Text
     {
         get => _text;
-        set => Set(ref _text, Normalize(value, _maxLength));
+        set => Set(ref _text, _multiLine ? NormalizeMultiLine(value, _maxLength) : Normalize(value, _maxLength));
     }
 
     /// <summary>Shown dimmed while the box is empty (e.g. "Press / to chat").</summary>
@@ -470,13 +510,13 @@ public sealed class GuiTextBox : GuiElement
     public GuiColor BackgroundColor
     {
         get => _backgroundColor;
-        set => Set(ref _backgroundColor, value);
+        set => SetPaint(ref _backgroundColor, value);
     }
 
     public GuiColor TextColor
     {
         get => _textColor;
-        set => Set(ref _textColor, value);
+        set => SetPaint(ref _textColor, value);
     }
 
     /// <summary>Pixels, 8 to 72 (clamped).</summary>
@@ -493,7 +533,7 @@ public sealed class GuiTextBox : GuiElement
         set
         {
             Set(ref _maxLength, global::System.Math.Clamp(value, 1, MaxMaxLength));
-            Set(ref _text, Normalize(_text, _maxLength));
+            Set(ref _text, _multiLine ? NormalizeMultiLine(_text, _maxLength) : Normalize(_text, _maxLength));
         }
     }
 

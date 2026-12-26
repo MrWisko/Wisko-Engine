@@ -101,7 +101,10 @@ internal static class GraphicsEditingChecks
             "r.renderer", "r.quality", "q.post", "q.shadowSize", "q.cascades", "q.filter", "q.spotShadows", "q.pointShadows", "q.pointSize",
             "q.aoSamples", "q.bloomLevels", "q.reflections", "q.lights", "q.renderScale", "e.viewport", "r.tone", "r.aa", "r.temperature", "r.tint",
             "r.bloom", "r.bloomThreshold", "r.bloomIntensity", "r.bloomRadius", "r.vignette", "r.vignetteIntensity", "r.ao", "r.aoRadius",
-            "r.aoIntensity", "r.shadows", "r.shadowDistance", "r.shadowBias", "r.shadowNormalBias", "r.pointShadows", "r.reset"
+            "r.aoIntensity", "r.shadows", "r.shadowDistance", "r.shadowBias", "r.shadowNormalBias", "r.pointShadows", "r.reset",
+
+            // Wisko 1.0.0: this computer's fullscreen choice (Exclusive, the default, shows its Screen mode).
+            "e.fullscreen", "e.fsmode"
         ];
 
         // Every optional row shown: Custom quality, bloom, vignette and ambient occlusion on, Sky ambient (Ground Color).
@@ -130,7 +133,8 @@ internal static class GraphicsEditingChecks
             Exactly(keysOf[EnvironmentTab.Lighting], "a.ambientSky", "a.c.Ground", "a.v.ReflectionIntensity", "r.shadows", "r.shadowDistance", "r.shadowBias",
                 "r.shadowNormalBias", "r.pointShadows"), string.Join(", ", keysOf[EnvironmentTab.Lighting]));
         report.Check("Environment & Graphics: Rendering = renderer, quality (and Custom values), anti-aliasing, 3D View, Reset",
-            Exactly(keysOf[EnvironmentTab.Rendering], [.. renderingKeys.Where(k => k.StartsWith("q.", StringComparison.Ordinal)), "r.renderer", "r.quality", "r.aa", "e.viewport", "r.reset"]),
+            Exactly(keysOf[EnvironmentTab.Rendering], [.. renderingKeys.Where(k => k.StartsWith("q.", StringComparison.Ordinal)), "r.renderer", "r.quality", "r.aa", "e.viewport",
+                "e.fullscreen", "e.fsmode", "r.reset"]),
             string.Join(", ", keysOf[EnvironmentTab.Rendering]));
         report.Check("Environment & Graphics: Post-Processing = exposure, tone mapping, white balance, saturation, contrast, bloom, ambient occlusion, vignette",
             Exactly(keysOf[EnvironmentTab.PostProcessing], "a.v.Exposure", "r.tone", "r.temperature", "r.tint", "a.v.Saturation", "a.v.Contrast", "r.bloom",

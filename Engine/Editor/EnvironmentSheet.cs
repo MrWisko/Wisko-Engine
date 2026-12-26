@@ -14,7 +14,10 @@ internal enum EnvironmentTab
     PostProcessing,
 
     /// <summary>The selected object's material and light (<see cref="MaterialSheet"/>).</summary>
-    Materials
+    Materials,
+
+    /// <summary>The selected objects' particle effect (<see cref="ParticleSheet"/>; ToolBench ▸ Particles).</summary>
+    Particles
 }
 
 /// <summary>
@@ -28,7 +31,7 @@ internal static class EnvironmentSheet
 {
     public const string Title = "Environment & Graphics";
 
-    public static readonly string[] TabNames = ["Atmosphere", "Lighting", "Rendering", "Post-Processing", "Materials"];
+    public static readonly string[] TabNames = ["Atmosphere", "Lighting", "Rendering", "Post-Processing", "Materials", "Particles"];
 
     public static string ValueKey(AtmosphereValue value) => "a.v." + value;
 
@@ -56,7 +59,7 @@ internal static class EnvironmentSheet
     }
 
     public static List<SheetRow> Rows(EnvironmentTab tab, AtmosphereSettings atmosphere, GraphicsSettings graphics, EditorGraphicsPreferences preferences,
-        RendererCapabilities capabilities, string? expandedColor, bool readOnly)
+        RendererCapabilities capabilities, string? expandedColor, bool readOnly, RenderingNotes? notes = null)
     {
         var rows = new List<SheetRow>();
         if (readOnly)
@@ -75,7 +78,7 @@ internal static class EnvironmentSheet
                 LightingRows(rows, context, capabilities);
                 break;
             case EnvironmentTab.Rendering:
-                RenderingRows(rows, context, preferences, capabilities);
+                RenderingRows(rows, context, preferences, capabilities, notes ?? RenderingNotes.None);
                 break;
             case EnvironmentTab.PostProcessing:
                 PostProcessingRows(rows, context, capabilities);
@@ -212,7 +215,7 @@ internal static class EnvironmentSheet
         rows.Add(MaterialSheet.Note("the Materials tab edits the selection's."));
     }
 
-    private static void RenderingRows(List<SheetRow> rows, Context c, EditorGraphicsPreferences preferences, RendererCapabilities capabilities)
+    private static void RenderingRows(List<SheetRow> rows, Context c, EditorGraphicsPreferences preferences, RendererCapabilities capabilities, RenderingNotes notes)
     {
         var s = c.Graphics;
         rows.Add(MaterialSheet.Section("RENDERER"));
@@ -239,7 +242,36 @@ internal static class EnvironmentSheet
 
         rows.Add(MaterialSheet.Section("3D VIEW (THIS COMPUTER)"));
         rows.Add(new SheetRow(SheetRowKind.Choice, "e.viewport", "Preview") { Options = RenderingSheet.ViewportNames, Selected = (int)preferences.ViewportQuality });
-        rows.Add(MaterialSheet.Note("Only your editor; the game uses the project's."));
+        rows.Add(MaterialSheet.Note(notes.Safeguard ?? "Only your editor; the game uses the project's."));
+        if (capabilities.AdaptiveResolution)
+        {
+            rows.Add(new SheetRow(SheetRowKind.Choice, "e.resolution", "3D Resolution") { Options = RenderingSheet.ResolutionNames, Selected = (int)preferences.RenderResolution });
+            rows.Add(MaterialSheet.Note(notes.Resolution ?? "The 3D world's pixels; the interface stays sharp."));
+        }
+
+        // How Immersive Play goes fullscreen (F11, or Project ▸ Fullscreen Immersive Play). Read-only in Play:
+        // the choice applies the next time Play goes fullscreen.
+        rows.Add(new SheetRow(SheetRowKind.Choice, "e.fullscreen", "Fullscreen")
+        {
+            Options = RenderingSheet.FullscreenNames,
+            Selected = (int)preferences.PlayFullscreen,
+            Enabled = !c.ReadOnly
+        });
+        if (preferences.PlayFullscreen == FullscreenKind.Exclusive)
+        {
+            var modes = RenderingSheet.FullscreenModeNames();
+            rows.Add(new SheetRow(SheetRowKind.Choice, "e.fsmode", "Screen mode")
+            {
+                Options = modes,
+                Selected = RenderingSheet.FullscreenModeIndex(preferences),
+                Enabled = !c.ReadOnly && modes.Count > 1
+            });
+            rows.Add(MaterialSheet.Note("Exclusive: the monitor shows only the game, in this mode, until Play ends."));
+        }
+        else
+        {
+            rows.Add(MaterialSheet.Note("Borderless: the game covers the monitor; the screen mode never changes."));
+        }
 
         rows.Add(MaterialSheet.Section("RESET"));
         rows.Add(MaterialSheet.Note("Rendering, shadows and post-processing:"));
@@ -325,4 +357,13 @@ internal static class EnvironmentSheet
             }
         }
     }
+}
+
+/// <summary>
+/// Live notes for the Rendering tab from the renderer drawing Universal on Metal: the 3D resolution ("Auto: 75%
+/// (2160x1350 of 2880x1800)") and the quality safeguard ("3D View: High instead of Ultra on this Mac ...").
+/// </summary>
+internal sealed record RenderingNotes(string? Resolution, string? Safeguard)
+{
+    public static RenderingNotes None { get; } = new(null, null);
 }

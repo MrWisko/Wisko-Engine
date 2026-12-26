@@ -10,12 +10,19 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Read by Export\ExportEnvironment: the Wisko version this engine belongs to (Directory.Build.props). -->
+    <AssemblyMetadata Include="WiskoVersion" Value="$(WiskoVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Physics runtime, used only inside Engine/Physics. Pinned EXACTLY: BEPU does not use semantic versioning, and
          BepuPhysics only asks for a minimum BepuUtilities, so both are pinned. Pure managed (no native binaries). -->
     <PackageReference Include="BepuPhysics" Version="[2.5.0-beta.29]" />
     <PackageReference Include="BepuUtilities" Version="[2.5.0-beta.29]" />
     <PackageReference Include="NativeFileDialogs.Net" Version="1.3.0.1" />
+    <PackageReference Include="NLayer" Version="[3.0.1]" />
     <PackageReference Include="NLua" Version="1.7.9" />
+    <PackageReference Include="NVorbis" Version="[0.10.5]" />
     <!-- OpenTK: only the parts Wisko uses (OpenGL bindings; GLFW windowing with its native library; maths), not the
          OpenAL audio, OpenCL compute and HID controller libraries that the OpenTK meta-package adds. -->
     <PackageReference Include="OpenTK.Graphics" Version="4.9.4" />
@@ -38,12 +45,19 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Rendering\Backend\Bgfx\Shaders\compiled\metal\*.bin" LogicalName="Engine.Bgfx.Shaders.metal.%(Filename).bin" />
+    <!-- The Universal renderer's Metal shaders (M2+; compiled from Shaders/universal by tools/shaders/metal-shaders.sh). -->
+    <EmbeddedResource Include="Rendering\Backend\Bgfx\Shaders\compiled\metal\universal\*.bin" LogicalName="Engine.Bgfx.Shaders.metal.universal.%(Filename).bin" />
     <EmbeddedResource Include="Rendering\Backend\Bgfx\Shaders\atmosphere.sh" LogicalName="Engine.Shaders.atmosphere.sh" />
     <!-- The gameplay prelude and the optional built-in modules (require("Wisko.Name")). -->
+    <!-- The sandbox prelude (Scripting/LuaSandbox.cs): what a script can see. -->
+    <EmbeddedResource Include="Scripting\Lua\sandbox.lua" LogicalName="Engine.Lua.sandbox.lua" />
     <EmbeddedResource Include="Scripting\Lua\gameplay.lua" LogicalName="Engine.Lua.gameplay.lua" />
+    <EmbeddedResource Include="Scripting\Lua\api.lua" LogicalName="Engine.Lua.api.lua" />
     <EmbeddedResource Include="Scripting\Lua\Modules\*.lua" LogicalName="Engine.Lua.Modules.%(Filename).lua" />
     <!-- The Universal renderer's GLSL 330 sources (OpenGL only; compiled at start-up by ShaderLibrary). -->
     <EmbeddedResource Include="Rendering\Universal\Shaders\*.*" LogicalName="Engine.Universal.%(Filename)%(Extension)" />
+    <!-- The shading library both backends include (pure functions; GL composes it back into the 0.1.0 sources). -->
+    <EmbeddedResource Include="Rendering\Universal\Shaders\shared\*.glsl" LogicalName="Engine.Universal.shared.%(Filename)%(Extension)" />
     <!-- The New World screen's template pictures (rendered by Wisko; see Projects/TemplatePreviews.cs). -->
     <EmbeddedResource Include="Assets\TemplatePreviews\*.*" LogicalName="Engine.TemplatePreviews.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Fonts\Inter-Regular.ttf">

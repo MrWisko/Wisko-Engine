@@ -21,7 +21,7 @@ public readonly record struct AtmosphereColor(float R, float G, float B)
     private static int ToByte(float value) => float.IsFinite(value) ? (int)MathF.Round(global::System.Math.Clamp(value, 0f, 1f) * 255f) : 0;
 }
 
-/// <summary>The numeric Atmosphere settings (each one slider in the Environment & Graphics panel).</summary>
+/// <summary>The numeric Atmosphere settings (each one slider in the Environment &amp; Graphics panel).</summary>
 public enum AtmosphereValue
 {
     SkyIntensity,

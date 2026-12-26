@@ -23,13 +23,23 @@ internal static class PartDuplicator
             GravityEnabled = source.GravityEnabled,
             CanCollide = source.CanCollide,
             IsTrigger = source.IsTrigger,
+            Collider = source.Collider,
+            CanTouch = source.CanTouch,
+            CanQuery = source.CanQuery,
+            ContinuousCollision = source.ContinuousCollision,
             Friction = source.Friction,
             MassOverride = source.MassOverride,
             Group = source.Group, // a duplicate stays in its source's World panel group
             Animation = source.Animation, // the same saved settings; its playback is its own
             Material = source.Material, // Material and light data is immutable: shared, never aliased state
             ModelMaterials = source.ModelMaterials,
-            Light = source.Light
+            Light = source.Light,
+            Sound = source.Sound,
+            Sprite = source.Sprite,
+            Decals = source.Decals,
+            ReflectionProbe = source.ReflectionProbe,
+            Particles = source.Particles,
+            MaterialLinks = source.MaterialLinks
         };
 
         // Locked is not copied: a duplicate is made to be placed, so it starts unlocked (movable from the viewport).

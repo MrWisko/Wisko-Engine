@@ -281,6 +281,17 @@ public interface IScriptCameraHost
         get => false;
         set { }
     }
+
+    /// <summary>
+    /// The game's cursor (Input.SetCursorVisible): true shows it, false hides it over the window while the game does not
+    /// hold the mouse; null is the game's own setting (an exported game's Cursor visible option; the editor shows it).
+    /// Play's end puts back null. A host without a cursor ignores it.
+    /// </summary>
+    bool? CursorVisible
+    {
+        get => null;
+        set { }
+    }
 }
 
 /// <summary>The Play session's Atmosphere as scripts see it: the settings drawn now, replaced as a whole (always sanitized); Stop puts back the project's.</summary>

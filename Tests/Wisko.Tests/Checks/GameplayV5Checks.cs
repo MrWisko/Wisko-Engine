@@ -421,10 +421,9 @@ internal static partial class GameplayV5Checks
         }
 
         static ulong Rotl(ulong x, int k) => (x << k) | (x >> (64 - k));
-        var (mix, s0) = SplitMix(seed);
-        (mix, var s1) = SplitMix(mix);
-        (mix, var s2) = SplitMix(mix);
-        (_, var s3) = SplitMix(mix);
+        // xoshiro256** seeded by SplitMix64: its first output depends only on the second state word.
+        var (mix, _) = SplitMix(seed);
+        (_, var s1) = SplitMix(mix);
         var result = Rotl(s1 * 5, 7) * 9;
         var number = (result >> 11) / 9007199254740992.0;
         return 1 + (long)Math.Floor(number * 1000000);

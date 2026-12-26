@@ -12,7 +12,7 @@ Thank you for helping. Bug reports, fixes, documentation and examples are all we
 
 ## Building and testing
 
-You need the .NET SDK (see [README.md](README.md#building-from-source)).
+You need the .NET SDK (see [Building from source](docs/building.md)).
 
 ```powershell
 dotnet build Wisko.sln
@@ -26,12 +26,16 @@ pass.
 
 ## Code style
 
-- Match the code around your change: naming, comments and structure.
+- Follow the [code style guide](docs/code-style.md) and match the code around
+  your change.
 - Comments explain why, not what the next line does.
 - Keep changes focused; a pull request should do one thing.
 - Build without warnings.
 - Save files through `AtomicFile` (Engine/Platform) so a failed save never damages a file.
-- Lua API changes: update `ScriptApiCatalog` (editor completion) and the docs in `docs/`.
+- Lua API changes: the reference in `docs/lua-api` is generated from the engine; regenerate it with
+  `dotnet run --project Tests/Wisko.Tests -- --generate-lua-api-docs docs` (the headless suite fails while it is out of
+  date). Names outside the generated API also need their entry in `ScriptApiCatalog` (editor completion) and in
+  `docs/lua-api.md`.
 
 ## Licensing
 

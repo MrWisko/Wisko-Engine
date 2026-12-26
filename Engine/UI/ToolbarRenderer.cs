@@ -15,7 +15,8 @@ internal enum ToolbarMenu
     Project,
     Presets,
     GuiPreview,
-    AddLight
+    AddLight,
+    GuiAdd
 }
 
 /// <summary>What a toolbar menu item does.</summary>
@@ -43,8 +44,51 @@ internal enum ToolbarCommand
     /// <summary>Sets the GUI canvas preview size (<see cref="ToolbarMenuItem.Preview"/>).</summary>
     SetGuiPreview,
 
+    /// <summary>Adds a GUI element of <see cref="ToolbarMenuItem.GuiType"/>.</summary>
+    AddGuiElement,
+
     /// <summary>Adds a light of <see cref="ToolbarMenuItem.Light"/> in front of the camera.</summary>
-    AddLight
+    AddLight,
+
+    /// <summary>Shows or hides the render statistics overlay (also F3).</summary>
+    ToggleStatistics,
+
+    /// <summary>Opens the Audio panel (ToolBench menu): the project's sounds and the selection's sound.</summary>
+    OpenAudio,
+
+    /// <summary>Opens the Sprite panel (ToolBench menu): the selection as 2D pictures or text in the world.</summary>
+    OpenSprite,
+    OpenParticles,
+
+    /// <summary>Makes the selection a reflection probe area, or no longer one (ToolBench menu).</summary>
+    ToggleReflectionProbe,
+
+    /// <summary>Starts Immersive Play: the game alone in the window (also F5 or the Play button).</summary>
+    PlayImmersive,
+
+    /// <summary>Starts Debug Play: the game inside the editor (also Shift+F5 or Shift+click Play).</summary>
+    PlayDebug,
+
+    /// <summary>Whether Immersive Play goes fullscreen (F11 switches while playing).</summary>
+    ToggleFullscreenPlay,
+
+    /// <summary>Opens the Export Game window: the project as a game players run without Wisko.</summary>
+    ExportGame,
+
+    /// <summary>Shows About Wisko: the version, build id and source commit of this build.</summary>
+    ShowAbout,
+
+    /// <summary>A checked backup of the saved project in the workspace's Backups folder.</summary>
+    BackUpProject,
+
+    /// <summary>The workspace's reusable models, textures, audio, scripts, animations and templates.</summary>
+    OpenWorkspaceLibrary,
+
+    /// <summary>The project's folder in the file manager.</summary>
+    OpenProjectFolder,
+
+    /// <summary>Leaves to the Hub's Workspace page (after the usual save question).</summary>
+    WorkspaceSettings
 }
 
 /// <summary>
@@ -59,7 +103,8 @@ internal readonly record struct ToolbarMenuItem(
     bool SeparatorBefore = false,
     GuiPreviewSize Preview = GuiPreviewSize.Viewport,
     bool Destructive = false,
-    Graphics.LightType Light = Graphics.LightType.Point);
+    Graphics.LightType Light = Graphics.LightType.Point,
+    Gui.GuiElementType GuiType = Gui.GuiElementType.Frame);
 
 /// <summary>
 /// A selection's on/off property (Part.Anchored for Anchor, Part.Locked for Lock) as the toolbar and the Physics panel
@@ -95,7 +140,7 @@ internal readonly record struct ToolbarView(
 
 /// <summary>
 /// The top toolbar: ToolBench (far left, chooses the section) and the project button next to it, the current section's
-/// controls centred, and Play / Stop (far right, in every section). ToolBench, the project button, Add Meshes and Presets open
+/// controls centred, and Export Game and Play / Stop (far right, in every section). ToolBench, the project button, Add Meshes and Presets open
 /// small menus, drawn by <see cref="RenderMenu"/> over the side panels. Narrow windows get compact pinned buttons and
 /// a proportionally narrower section row; no control is hidden.
 /// </summary>
@@ -114,6 +159,15 @@ public sealed class ToolbarRenderer : IDisposable
     private const float ProjectButtonWidth = 46f;
     private const float PlayButtonWidth = 92f;
     private const float CompactPlayButtonWidth = 72f;
+
+    // Export Game, left of Play: "Export Game" when the section row still fits at full size beside it, "Export" when it
+    // would not, the icon alone in compact windows. Widths for the labels come from the font (these when there is none).
+    internal const string ExportLabel = "Export Game";
+    internal const string ShortExportLabel = "Export";
+    private const float CompactExportButtonWidth = 40f;
+    private const float ExportIconSize = 13f;
+    private const float ExportIconGap = 8f;
+    private const float ExportPadding = 14f;
 
     // Windows narrower than this get the compact (icon-only) ToolBench button and a narrower Play button.
     private const int CompactBelowWidth = 900;
@@ -170,7 +224,11 @@ public sealed class ToolbarRenderer : IDisposable
     [
         .. ToolBench.Sections.Select(section => new ToolbarMenuItem(ToolBench.LabelOf(section), ToolbarCommand.ChooseSection, Section: section)),
         new("Physics", ToolbarCommand.OpenPhysics, SeparatorBefore: true),
-        new("Animation", ToolbarCommand.OpenAnimation)
+        new("Animation", ToolbarCommand.OpenAnimation),
+        new("Audio", ToolbarCommand.OpenAudio),
+        new("Sprite", ToolbarCommand.OpenSprite),
+        new("Particles", ToolbarCommand.OpenParticles),
+        new("Reflection Probe", ToolbarCommand.ToggleReflectionProbe)
     ];
 
     private static readonly ToolbarMenuItem[] AddMeshesItems =
@@ -184,6 +242,17 @@ public sealed class ToolbarRenderer : IDisposable
         new("Save Project", ToolbarCommand.SaveProject),
         new("Import Model…", ToolbarCommand.ImportModel),
         new("Leave to Hub", ToolbarCommand.LeaveToHub, SeparatorBefore: true),
+        // Entries added in 1.0.0 come after Leave to Hub, so the long-standing items keep their places.
+        new("Play Immersive (F5)", ToolbarCommand.PlayImmersive, SeparatorBefore: true),
+        new("Debug Play (Shift+F5)", ToolbarCommand.PlayDebug),
+        new("Fullscreen Immersive Play (F11)", ToolbarCommand.ToggleFullscreenPlay),
+        new("Export Game…", ToolbarCommand.ExportGame, SeparatorBefore: true),
+        new("Back Up Project", ToolbarCommand.BackUpProject, SeparatorBefore: true),
+        new("Workspace Library…", ToolbarCommand.OpenWorkspaceLibrary),
+        new("Open Project Folder", ToolbarCommand.OpenProjectFolder),
+        new("Workspace Settings…", ToolbarCommand.WorkspaceSettings),
+        new("Render Statistics (F3)", ToolbarCommand.ToggleStatistics, SeparatorBefore: true),
+        new("About Wisko…", ToolbarCommand.ShowAbout),
         new("Delete Project…", ToolbarCommand.DeleteProject, SeparatorBefore: true, Destructive: true)
     ];
 
@@ -201,11 +270,13 @@ public sealed class ToolbarRenderer : IDisposable
     ];
 
     private static readonly ToolbarMenuItem[] GuiPreviewItems =
-    [
-        new("Viewport", ToolbarCommand.SetGuiPreview, Preview: GuiPreviewSize.Viewport),
-        new("1280 × 720", ToolbarCommand.SetGuiPreview, Preview: GuiPreviewSize.Hd720),
-        new("1920 × 1080", ToolbarCommand.SetGuiPreview, Preview: GuiPreviewSize.Hd1080)
-    ];
+        GuiPreviewSizes.All.Select(size => new ToolbarMenuItem(GuiPreviewSizes.LabelOf(size), ToolbarCommand.SetGuiPreview, Preview: size,
+            SeparatorBefore: size == GuiPreviewSize.Wxga768)).ToArray();
+
+    // Every element type (Frame, Text and Button also have buttons of their own).
+    private static readonly ToolbarMenuItem[] GuiAddItems =
+        Enum.GetValues<Gui.GuiElementType>().Select(type => new ToolbarMenuItem(type.ToString(), ToolbarCommand.AddGuiElement, GuiType: type,
+            SeparatorBefore: type == Gui.GuiElementType.ScrollFrame)).ToArray();
 
     private IUiRenderer _screenUi = null!;
     private ToolBench _bench = null!;
@@ -231,6 +302,19 @@ public sealed class ToolbarRenderer : IDisposable
 
     // Play / Stop, pinned to the top-right in every section.
     public bool TryHitPlay(float mouseX, float mouseY, int screenWidth) => GetLayout(screenWidth).Play.Contains(mouseX, mouseY);
+
+    // Export Game, pinned left of Play in every section (Project ▸ Export Game… does the same).
+    internal bool TryHitExport(float mouseX, float mouseY, int screenWidth) => GetLayout(screenWidth).Export.Contains(mouseX, mouseY);
+
+    /// <summary>The Export Game button's label at this width (null: the icon alone, in compact windows).</summary>
+    internal string? ExportButtonLabel(int screenWidth) => GetLayout(screenWidth).ExportLabel;
+
+    /// <summary>The Export Game button's box and the section row's boxes at this width (for checks of the layout).</summary>
+    internal (UiBox Export, UiBox Play, UiBox Project, UiBox[] Controls, float Scale) LayoutBoxes(int screenWidth)
+    {
+        var layout = GetLayout(screenWidth);
+        return (layout.Export, layout.Play, layout.Project, layout.Controls, layout.Scale);
+    }
 
     internal bool TryHitControl(float mouseX, float mouseY, int screenWidth, out ToolbarControl control)
     {
@@ -346,6 +430,7 @@ public sealed class ToolbarRenderer : IDisposable
             DrawCenteredLabel(LabelBox(rect, control), labels[i], text, scale * labelFactor);
         }
 
+        DrawExportButton(layout.Export, layout.ExportLabel, view.IsPlaying);
         DrawPlayButton(layout.Play, view.IsPlaying);
         _screenUi.Flush(screenWidth, screenHeight);
     }
@@ -383,9 +468,9 @@ public sealed class ToolbarRenderer : IDisposable
             var current = item.Command == ToolbarCommand.ChooseSection && item.Section == _bench.Current
                 || item.Command == ToolbarCommand.ApplyPreset && item.Label == view.MatchingPreset
                 || item.Command == ToolbarCommand.SetGuiPreview && item.Preview == view.GuiPreview;
-            var enabled = item.Command == ToolbarCommand.DeleteProject
-                ? view.HasProject
-                : !view.IsPlaying || item.Command is ToolbarCommand.ChooseSection or ToolbarCommand.LeaveToHub or ToolbarCommand.OpenPhysics
+            var enabled = item.Command is ToolbarCommand.DeleteProject or ToolbarCommand.BackUpProject or ToolbarCommand.OpenProjectFolder
+                ? view.HasProject && (item.Command == ToolbarCommand.OpenProjectFolder || !view.IsPlaying)
+                : !view.IsPlaying || item.Command is ToolbarCommand.ChooseSection or ToolbarCommand.LeaveToHub or ToolbarCommand.OpenPhysics or ToolbarCommand.OpenAudio or ToolbarCommand.OpenSprite or ToolbarCommand.OpenParticles
                     or ToolbarCommand.OpenAnimation;
             var hovered = rect.Contains(mouseX, mouseY);
             if (current)
@@ -436,13 +521,14 @@ public sealed class ToolbarRenderer : IDisposable
         ToolbarControl.Environment => view.EnvironmentOn,
         ToolbarControl.Presets => OpenMenu == ToolbarMenu.Presets,
         ToolbarControl.GuiPreview => OpenMenu == ToolbarMenu.GuiPreview,
+        ToolbarControl.GuiAdd => OpenMenu == ToolbarMenu.GuiAdd,
         ToolbarControl.Material => view.MaterialOn,
         ToolbarControl.AddLight => OpenMenu == ToolbarMenu.AddLight,
         _ => false
     };
 
     private static bool HasMenu(ToolbarControl control) =>
-        control is ToolbarControl.AddMeshes or ToolbarControl.Presets or ToolbarControl.GuiPreview or ToolbarControl.AddLight;
+        control is ToolbarControl.AddMeshes or ToolbarControl.Presets or ToolbarControl.GuiPreview or ToolbarControl.AddLight or ToolbarControl.GuiAdd;
 
     private static string LabelOf(ToolbarControl control, bool shortLabel) => control switch
     {
@@ -461,6 +547,7 @@ public sealed class ToolbarRenderer : IDisposable
         ToolbarControl.GuiText => "Text",
         ToolbarControl.GuiButton => "Button",
         ToolbarControl.GuiPreview => "Preview",
+        ToolbarControl.GuiAdd => shortLabel ? "More" : "Elements",
         ToolbarControl.Material => "Material",
         ToolbarControl.AddLight => shortLabel ? "Light" : "Add Light",
         _ => control.ToString()
@@ -474,6 +561,7 @@ public sealed class ToolbarRenderer : IDisposable
         ToolbarControl.Environment => 128f,
         ToolbarControl.Presets => 108f,
         ToolbarControl.GuiPreview => 108f,
+        ToolbarControl.GuiAdd => 116f,
         _ => 96f
     };
 
@@ -582,6 +670,37 @@ public sealed class ToolbarRenderer : IDisposable
         _screenUi.DrawString(contentX + iconSize + iconGap, rect.Y + (rect.Height - textHeight) * 0.5f, label, isPlaying ? ActiveText : InactiveText, scale);
     }
 
+    // Export Game: the export icon and the label (none in compact windows). Quiet while playing: Stop Play first.
+    private void DrawExportButton(UiBox rect, string? label, bool isPlaying)
+    {
+        _screenUi.DrawRect(rect.X, rect.Y, rect.Width, rect.Height, isPlaying ? DisabledFill : Inactive);
+        var text = isPlaying ? DisabledText : InactiveText;
+        var icon = isPlaying ? DisabledText : ActiveBorder;
+        var centerY = rect.Y + rect.Height * 0.5f;
+        if (label is null)
+        {
+            UiIcons.DrawExport(_screenUi, rect.X + rect.Width * 0.5f, centerY, ExportIconSize, icon);
+            return;
+        }
+
+        var scale = FitLabelScale(label, rect.Width - ExportIconSize - ExportIconGap, 2.0f);
+        var textWidth = _screenUi.MeasureWidth(label, scale);
+        var contentX = rect.X + (rect.Width - (ExportIconSize + ExportIconGap + textWidth)) * 0.5f;
+        UiIcons.DrawExport(_screenUi, contentX + ExportIconSize * 0.5f, centerY, ExportIconSize, icon);
+        _screenUi.DrawString(contentX + ExportIconSize + ExportIconGap, rect.Y + (rect.Height - _screenUi.MeasureLineHeight(scale)) * 0.5f, label, text, scale);
+    }
+
+    private float ExportButtonWidth(string? label)
+    {
+        if (label is null)
+        {
+            return CompactExportButtonWidth;
+        }
+
+        var text = _screenUi is null ? (label == ExportLabel ? 96f : 56f) : _screenUi.MeasureWidth(label, 2.0f);
+        return MathF.Ceiling(text + ExportIconSize + ExportIconGap + ExportPadding * 2f);
+    }
+
     // The label scale, reduced when the label would not fit the button (narrow windows shrink the buttons).
     private float FitLabelScale(string label, float width, float scale)
     {
@@ -610,6 +729,7 @@ public sealed class ToolbarRenderer : IDisposable
         ToolbarMenu.Presets => PresetItems,
         ToolbarMenu.GuiPreview => GuiPreviewItems,
         ToolbarMenu.AddLight => AddLightItems,
+        ToolbarMenu.GuiAdd => GuiAddItems,
         _ => []
     };
 
@@ -622,13 +742,14 @@ public sealed class ToolbarRenderer : IDisposable
         {
             anchor = layout.Project;
         }
-        else if (menu is ToolbarMenu.AddMeshes or ToolbarMenu.Presets or ToolbarMenu.GuiPreview or ToolbarMenu.AddLight)
+        else if (menu is ToolbarMenu.AddMeshes or ToolbarMenu.Presets or ToolbarMenu.GuiPreview or ToolbarMenu.AddLight or ToolbarMenu.GuiAdd)
         {
             var control = menu switch
             {
                 ToolbarMenu.AddMeshes => ToolbarControl.AddMeshes,
                 ToolbarMenu.Presets => ToolbarControl.Presets,
                 ToolbarMenu.AddLight => ToolbarControl.AddLight,
+                ToolbarMenu.GuiAdd => ToolbarControl.GuiAdd,
                 _ => ToolbarControl.GuiPreview
             };
             var index = Array.IndexOf(layout.ControlIds, control);
@@ -664,8 +785,8 @@ public sealed class ToolbarRenderer : IDisposable
         return rects;
     }
 
-    // ToolBench and the project button pinned left, Play pinned right; the section row centred in the window when it
-    // fits there, else centred in the space between the pinned buttons, else shrunk proportionally to fit that space.
+    // ToolBench and the project button pinned left, Export Game and Play pinned right; the section row centred in the window
+    // when it fits there, else centred in the space between the pinned buttons, else shrunk proportionally to fit that space.
     private Layout GetLayout(int screenWidth)
     {
         var compact = screenWidth < CompactBelowWidth;
@@ -683,7 +804,15 @@ public sealed class ToolbarRenderer : IDisposable
         }
 
         var left = project.X + project.Width + PinnedGap;
-        var right = play.X - PinnedGap;
+        string? exportLabel = null;
+        if (!compact)
+        {
+            exportLabel = play.X - ClusterGap - ExportButtonWidth(ExportLabel) - PinnedGap - left >= total ? ExportLabel : ShortExportLabel;
+        }
+
+        var exportWidth = ExportButtonWidth(exportLabel);
+        var export = new UiBox(play.X - ClusterGap - exportWidth, y, exportWidth, ButtonHeight);
+        var right = export.X - PinnedGap;
         var scale = 1f;
         var startX = (screenWidth - total) * 0.5f;
         if (startX < left || startX + total > right)
@@ -702,7 +831,7 @@ public sealed class ToolbarRenderer : IDisposable
             x += width + ButtonGap * scale;
         }
 
-        return new Layout(bench, project, play, ids, rects, compact, scale);
+        return new Layout(bench, project, play, export, exportLabel, ids, rects, compact, scale);
     }
 
     // Wide enough for the current section's name at full size (icon and caret beside it): the usual width, wider only for
@@ -713,5 +842,6 @@ public sealed class ToolbarRenderer : IDisposable
         return MathF.Max(ToolBenchWidth, MathF.Ceiling(label) + 56f);
     }
 
-    private readonly record struct Layout(UiBox ToolBench, UiBox Project, UiBox Play, ToolbarControl[] ControlIds, UiBox[] Controls, bool Compact, float Scale);
+    private readonly record struct Layout(UiBox ToolBench, UiBox Project, UiBox Play, UiBox Export, string? ExportLabel, ToolbarControl[] ControlIds, UiBox[] Controls,
+        bool Compact, float Scale);
 }

@@ -115,7 +115,18 @@ internal static class LuaChecks
             ["CameraPlayback"] = "PLAYBACK", ["Particles"] = "Particles", ["ParticleEmitter"] = "EMITTER", ["DebugDraw"] = "DebugDraw",
             // First public release: chat.
             ["Chat"] = "Chat", ["ChatChannel"] = "Chat.GetChannel(\"General\")", ["ChatSender"] = "Chat.LocalPlayer",
+            // Wisko 1.0.0 follow-up: Canvas2D and shared materials.
+            ["Canvas"] = "CANVAS", ["Materials"] = "Materials",
         };
+        // Every other global object reaches its own list (the generated modules: Vector2, Color, Tween...).
+        foreach (var global in ScriptApiCatalog.Globals)
+        {
+            if (global.MemberTable is { } list && !reach.ContainsKey(list))
+            {
+                reach[list] = global.Name;
+            }
+        }
+
         lua.AppendLine("  AGENT = Navigation.CreateAgent(self)");
         lua.AppendLine("  SENSOR = Perception.CreateSensor(self)");
         lua.AppendLine("  PATH = Path.new({ Vector3.new(0, 0, 0), Vector3.new(1, 0, 0) })");
@@ -123,12 +134,15 @@ internal static class LuaChecks
         lua.AppendLine("  CAM = Cameras.Create(\"CatalogCam\")");
         lua.AppendLine("  PLAYBACK = CAM:PlayPath(PATH)");
         lua.AppendLine("  EMITTER = Particles.CreateEmitter()");
+        lua.AppendLine("  CANVAS = self:AddCanvas(16, 16)");
         lua.AppendLine("  HANDLE = Timer.After(100, function() end)");
         lua.AppendLine("  CONN = Events.On(\"x\", function() end)");
         lua.AppendLine("  JOINT = Physics.CreateHinge(self, nil, self.Transform.Position, Vector3.new(0, 1, 0))");
 
         // GuiElement members are type-specific (Opacity: Frame; alignments: Text): each must exist on some element type.
-        lua.AppendLine("  local elems = { UI.Create(\"Button\", \"CatalogButton\"), UI.Create(\"Text\", \"CatalogText\"), UI.Create(\"Frame\", \"CatalogFrame\"), UI.Create(\"Image\", \"CatalogImage\"), UI.Create(\"TextBox\", \"CatalogTextBox\") }");
+        // Lua & GUI Expansion V1: one of every element type (the new controls' members exist only on them).
+        lua.AppendLine("  local elems = { " + string.Join(", ", GuiElementFactory.Names.Select(n => $"UI.Create(\"{n}\", \"Catalog{n}\")")) + " }");
+        lua.AppendLine("  for _, e in ipairs(elems) do if e.Type == \"Dropdown\" then e.Options = { \"A\" } e.SelectedIndex = 1 end end");
         lua.AppendLine("  ELEM_ANY = setmetatable({}, { __index = function(_, k) for _, e in ipairs(elems) do local v = get(function() return e[k] end) if v ~= nil then return v end end return nil end })");
         lua.AppendLine("  SCRIPTH = self:AttachScript(\"Empty.lua\")");
         var unreached = new List<string>();
@@ -148,7 +162,7 @@ internal static class LuaChecks
                 // without an error.
                 lua.AppendLine(member.Kind == ScriptApiKind.Function
                     ? $"  chk(\"{key}\", type(get(function() return {expression}.{member.Name} end)) == \"function\")"
-                    : key is "ScriptObject.Mass" or "ScriptObject.Parent" or "ScriptObject.Light" or "Joint.PartB" or "NavAgent.Destination" or "NavAgent.Target" or "NavAgent.FailureReason"
+                    : key is "ScriptObject.Mass" or "ScriptObject.Parent" or "ScriptObject.Light" or "ScriptObject.Sound" or "ScriptObject.Sprite" or "ScriptObject.ReflectionProbe" or "ScriptObject.Particles" or "Joint.PartB" or "NavAgent.Destination" or "NavAgent.Target" or "NavAgent.FailureReason"
                         ? $"  chk(\"{key}\", (pcall(function() return {expression}.{member.Name} end)))"
                         : $"  chk(\"{key}\", get(function() return {expression}.{member.Name} end) ~= nil)");
             }

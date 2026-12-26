@@ -16,10 +16,14 @@ internal sealed class BgfxGpuMesh : IGpuMesh
     public ulong PrimitiveState;
     private bool _disposed;
 
+    /// <summary>False when bgfx gave no buffer (its limit was reached): never drawn, never destroyed.</summary>
+    public bool Valid { get; set; } = true;
+
     public void Dispose()
     {
-        if (_disposed)
+        if (_disposed || !Valid)
         {
+            _disposed = true;
             return;
         }
 
@@ -266,6 +270,25 @@ internal sealed unsafe class BgfxEditorGraphics : IGpuMeshFactory, IDisposable
             mesh.IndexCount = (uint)indices.Length;
         }
 
+        // Past bgfx's buffer limit (4,096 vertex and 4,096 index buffers) it returns invalid handles; destroying one later
+        // crashed (Velocity open-world report, bug 1). Keep what was valid out of use and say so once.
+        if (mesh.Vertices.idx == ushort.MaxValue || (mesh.Indexed && mesh.Indices.idx == ushort.MaxValue))
+        {
+            if (mesh.Vertices.idx != ushort.MaxValue)
+            {
+                BgfxNative.destroy_vertex_buffer(mesh.Vertices);
+            }
+
+            if (mesh.Indexed && mesh.Indices.idx != ushort.MaxValue)
+            {
+                BgfxNative.destroy_index_buffer(mesh.Indices);
+            }
+
+            mesh.Valid = false;
+            ReportBufferLimit();
+            return mesh;
+        }
+
         LiveMeshes++;
         return mesh;
     }
@@ -356,7 +379,7 @@ internal sealed unsafe class BgfxEditorGraphics : IGpuMeshFactory, IDisposable
 
     private static void SubmitDynamic(ushort view, BgfxDynamicMesh vertices, ColoredMesh indexSource, BgfxNative.ProgramHandle program, in Matrix4 model, ulong state, uint stencil)
     {
-        if (indexSource.Gpu is not BgfxGpuMesh { Indexed: true } indexed)
+        if (indexSource.Gpu is not BgfxGpuMesh { Indexed: true, Valid: true } indexed)
         {
             return;
         }
@@ -564,9 +587,24 @@ internal sealed unsafe class BgfxEditorGraphics : IGpuMeshFactory, IDisposable
         BgfxNative.destroy_uniform(_sTex);
     }
 
+    private static bool _bufferLimitReported;
+
+    // Once per run: what happened and what helps (the scene still opens; the parts past the limit are not drawn).
+    internal static void ReportBufferLimit()
+    {
+        if (_bufferLimitReported)
+        {
+            return;
+        }
+
+        _bufferLimitReported = true;
+        Console.WriteLine($"[Renderer] bgfx: the GPU buffer limit is reached (4,096 vertex and index buffers, {LiveMeshes} meshes live); "
+            + "objects past it are not drawn. Use the Universal renderer, fewer different shape/colour combinations, or bake static parts into models.");
+    }
+
     private void SubmitMesh(ushort view, ColoredMesh mesh, BgfxNative.ProgramHandle program, in Matrix4 model, ulong state, uint stencil)
     {
-        if (mesh.Gpu is not BgfxGpuMesh gpu)
+        if (mesh.Gpu is not BgfxGpuMesh { Valid: true } gpu)
         {
             return;
         }

@@ -68,6 +68,18 @@ internal sealed class ShaderProgram : IDisposable
         GL.Uniform1(location, value);
     }
 
+    /// <summary>An int uniform (a sampler's texture unit).</summary>
+    public void SetInt(string name, int value)
+    {
+        var location = GL.GetUniformLocation(_programId, name);
+        if (location == -1)
+        {
+            return;
+        }
+
+        GL.Uniform1(location, value);
+    }
+
     /// <summary>A vec4 array uniform (e.g. <c>u_atmo</c>): <paramref name="values"/> holds 4 floats per element.</summary>
     public void SetVec4Array(string name, float[] values)
     {

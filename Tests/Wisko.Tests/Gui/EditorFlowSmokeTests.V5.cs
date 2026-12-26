@@ -157,7 +157,6 @@ internal static partial class EditorFlowSmokeTests
         private double FeedMatch(byte[] screen, byte[] feed, int feedWidth, int feedHeight, Wisko.Engine.Gui.GuiRect rect)
         {
             var width = Window.FramebufferSize.X;
-            var height = Window.FramebufferSize.Y;
             var total = 0d;
             var samples = 0;
             for (var sy = 1; sy < 12; sy++)

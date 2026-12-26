@@ -28,6 +28,27 @@ public sealed partial class Renderer
     private string? _environmentPress;
 
     private bool IsEnvironmentDrawn(SceneObject drawable) => _workspace is null || _workspace.IsEnvironmentPresent(drawable.Name);
+
+    // The baseplate's real box while this world has it, so a new Part lands only on ground that is there (null: no
+    // baseplate, or the host draws none by that name).
+    private PhysicsEnvironmentBox? SpawnBaseplate()
+    {
+        if (_sceneEnvironment is null || _workspace is not { HasBaseplate: true })
+        {
+            return null;
+        }
+
+        foreach (var box in _sceneEnvironment.Boxes)
+        {
+            if (box.Name == World.Workspace.BaseplateName)
+            {
+                return box;
+            }
+        }
+
+        return null;
+    }
+
     // The World panel's environment rows: the host's objects this world has (the selection stays on one by name).
     private void SyncEnvironmentList()
     {

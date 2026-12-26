@@ -11,7 +11,7 @@ namespace Wisko.Engine.Rendering;
 /// The Physics panel, docked on the left as World is on the right. Whether it is open is editor UI state for this
 /// editor session only: never scene, project or Atmosphere data and never an undo step. The ToolBench menu's Physics
 /// entry opens it (without changing the section) and only its own × closes it; ToolBench sections, tools, tabs,
-/// selection, World, Output and Play leave it as it is, and entering a project starts with it closed. The tab strip, script editor, Output and Environment & Graphics panel
+/// selection, World, Output and Play leave it as it is, and entering a project starts with it closed. The tab strip, script editor, Output and Environment &amp; Graphics panel
 /// sit between it and World; the 3D View keeps rendering full-window behind both columns.
 /// <para>
 /// Anchor: the panel's Anchored checkbox and the Main Tools Anchor button are two views of the same Part.Anchored,
@@ -31,6 +31,11 @@ public sealed partial class Renderer
 
     private readonly PhysicsPanel _physicsPanel = new();
     private bool _physicsPanelOn;
+
+    // Show Colliders (Physics panel ▸ View): the selected Parts' colliders drawn as outlines (editor-only, not saved).
+    private bool _showColliders;
+
+    internal bool ShowColliders => _showColliders;
 
     // A value being typed (Mass or Friction), for the Parts selected when typing started.
     private PhysicsValueEdit? _physicsEdit;
@@ -56,7 +61,8 @@ public sealed partial class Renderer
             MathF.Max(0f, _height - ToolbarRenderer.ToolbarHeight));
 
     // Physics and Animation share the left side (Animation beside Physics when both are open).
-    private float LeftPanelWidth => (PhysicsPanelVisible ? PhysicsPanelRect.Width : 0f) + (AnimationPanelVisible ? AnimationPanelRect.Width : 0f);
+    private float LeftPanelWidth => (PhysicsPanelVisible ? PhysicsPanelRect.Width : 0f) + (AnimationPanelVisible ? AnimationPanelRect.Width : 0f)
+        + (AudioPanelVisible ? AudioPanelRect.Width : 0f) + (SpritePanelVisible ? SpritePanelRect.Width : 0f);
 
     private bool IsOverPhysicsPanel(float x, float y) => PhysicsPanelVisible && PhysicsPanelRect.Contains(x, y);
 
@@ -151,6 +157,11 @@ public sealed partial class Renderer
         {
             ClosePhysicsPanel();
         }
+        else if (PhysicsPanel.ShowCollidersRow(panel).Contains(x, y))
+        {
+            _showColliders = !_showColliders;
+            Console.WriteLine($"[Physics] Show Colliders {(_showColliders ? "on" : "off")}");
+        }
         else if (SelectionAnchorState() == ToggleState.None)
         {
         }
@@ -182,6 +193,23 @@ public sealed partial class Renderer
         {
             BeginPhysicsEdit(PhysicsPanelField.Friction);
         }
+        else if (PhysicsPanel.ColliderChoice(panel).Contains(x, y))
+        {
+            var choice = PhysicsPanel.ColliderChoice(panel);
+            StepCollider(x < choice.X + choice.Width * 0.5f ? -1 : 1);
+        }
+        else if (PhysicsPanel.CanTouchRow(panel).Contains(x, y))
+        {
+            ToggleSetting("Can Touch", part => part.CanTouch, (part, on) => part.CanTouch = on);
+        }
+        else if (PhysicsPanel.CanQueryRow(panel).Contains(x, y))
+        {
+            ToggleSetting("Can Query", part => part.CanQuery, (part, on) => part.CanQuery = on);
+        }
+        else if (PhysicsPanel.ContinuousRow(panel).Contains(x, y))
+        {
+            ToggleSetting("Continuous Collision", part => part.ContinuousCollision, (part, on) => part.ContinuousCollision = on);
+        }
         else if (PhysicsPanel.FrictionSlider(panel).Contains(x, y))
         {
             BeginFrictionDrag(PhysicsPanel.FrictionAt(panel, x));
@@ -189,6 +217,57 @@ public sealed partial class Renderer
     }
 
     /// <summary>The selection's Part.Anchored, read from the Parts themselves (None when nothing is selected).</summary>
+    // The collider choices for the selection: a model can use every shape; a primitive its own (Default), Box, Sphere
+    // and Capsule. A selection with both offers the primitive list.
+    private static readonly ColliderShape[] PrimitiveColliders = [ColliderShape.Default, ColliderShape.Box, ColliderShape.Sphere, ColliderShape.Capsule];
+
+    private static readonly ColliderShape[] ModelColliders =
+    [
+        ColliderShape.Default, ColliderShape.Auto, ColliderShape.Box, ColliderShape.Sphere, ColliderShape.Capsule, ColliderShape.ConvexHull,
+        ColliderShape.Mesh, ColliderShape.Compound
+    ];
+
+    internal static IReadOnlyList<ColliderShape> ColliderChoicesFor(IReadOnlyList<Part> parts) =>
+        parts.Count > 0 && parts.All(part => part.Model is not null) ? ModelColliders : PrimitiveColliders;
+
+    internal static string ColliderLabel(ColliderShape shape, bool model) => shape switch
+    {
+        ColliderShape.Default => model ? "None" : "Shape",
+        ColliderShape.ConvexHull => "Convex Hull",
+        _ => shape.ToString()
+    };
+
+    // What the choice does, in a few words (the panel's muted line).
+    internal static string ColliderHint(ColliderShape shape, bool model, bool anchored) => (shape, model) switch
+    {
+        (ColliderShape.Default, true) => "Not simulated: pick a collider",
+        (ColliderShape.Default, false) => "Collides as its own shape",
+        (ColliderShape.Auto, _) => anchored ? "Exact mesh (anchored)" : "Convex pieces (moving)",
+        (ColliderShape.Box, _) => "Its bounding box",
+        (ColliderShape.Sphere, _) => "Ball of its smallest side",
+        (ColliderShape.Capsule, _) => "Upright capsule",
+        (ColliderShape.ConvexHull, _) => "Hull around every vertex",
+        (ColliderShape.Mesh, _) => anchored ? "Exact triangles" : "Moving: uses convex pieces",
+        (ColliderShape.Compound, _) => "One hull per mesh piece",
+        _ => string.Empty
+    };
+
+    // < / >: the previous or next collider for every selected Part (from the first one's), one undo step.
+    private void StepCollider(int direction)
+    {
+        var parts = SelectedPartsArray();
+        if (parts.Length == 0)
+        {
+            return;
+        }
+
+        var choices = ColliderChoicesFor(parts);
+        var index = global::System.Math.Max(0, Array.IndexOf(choices.ToArray(), parts[0].Collider));
+        var next = choices[(index + direction + choices.Count) % choices.Count];
+        var model = parts.All(part => part.Model is not null);
+        ChangePhysics("Collider", parts, part => part.Collider = next, $"Collider {ColliderLabel(next, model)}");
+    }
+
     private ToggleState SelectionAnchorState()
     {
         var selected = _selection?.SelectedParts ?? [];
@@ -491,7 +570,7 @@ public sealed partial class Renderer
             ? (PhysicsMassMode.Auto, selected.Count == 1 ? PhysicsWorld.AutoMassOf(selected[0], _playMode.PhysicsSettings) : null)
             : selected[0].MassOverride is { } mass && selected.All(part => part.MassOverride == mass)
                 ? (PhysicsMassMode.Manual, mass)
-                : (PhysicsMassMode.Mixed, (float?)null);
+                : (PhysicsMassMode.Mixed, null);
         return new PhysicsPanelView(
             PhysicsSelectionLabel(),
             SelectionAnchorState(),
@@ -504,8 +583,22 @@ public sealed partial class Renderer
             !_playMode.IsPlaying,
             _physicsEdit?.Field ?? PhysicsPanelField.None,
             _physicsEdit?.Text ?? string.Empty,
-            _physicsEdit?.SelectAll == true);
+            _physicsEdit?.SelectAll == true,
+            ColliderViewLabel(selected),
+            selected.Count > 0 && selected.All(part => part.Collider == selected[0].Collider)
+                ? ColliderHint(selected[0].Collider, selected[0].Model is not null, selected[0].Anchored)
+                : string.Empty,
+            StateOf(selected, part => part.CanTouch),
+            StateOf(selected, part => part.CanQuery),
+            StateOf(selected, part => part.ContinuousCollision),
+            _showColliders);
     }
+
+    private static string ColliderViewLabel(IReadOnlyList<Part> selected) =>
+        selected.Count == 0 ? string.Empty
+        : selected.All(part => part.Collider == selected[0].Collider)
+            ? ColliderLabel(selected[0].Collider, selected.All(part => part.Model is not null))
+            : "Mixed";
 
     private static ToggleState StateOf(IReadOnlyList<Part> parts, Func<Part, bool> isOn)
     {

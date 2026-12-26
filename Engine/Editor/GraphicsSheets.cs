@@ -38,7 +38,10 @@ internal sealed record MaterialSheetTarget(
     int ModelMaterialIndex,
     bool ModelMaterialEdited,
     PartLight? Light,
-    bool ShowLight);
+    bool ShowLight,
+    IReadOnlyList<string>? SharedNames = null,
+    int SharedSelected = -1,
+    int SharedUsers = 0);
 
 /// <summary>
 /// The Materials tab's rows and edits (docs/graphics.md, "Editor"). Pure: rows are built from values, an edit
@@ -71,6 +74,8 @@ internal static class MaterialSheet
         ["m.occlusionStrength"] = new(0f, 1f),
         ["m.uvScaleX"] = new(0.05f, 20f, 2.5f, 0.05f),
         ["m.uvScaleY"] = new(0.05f, 20f, 2.5f, 0.05f),
+        ["m.uvOffsetX"] = new(-1f, 1f, 1f, 0.01f),
+        ["m.uvOffsetY"] = new(-1f, 1f, 1f, 0.01f),
         ["m.toonBands"] = new(2f, 8f, 1f, 1f, "0"),
         ["m.outlineThickness"] = new(0.005f, 0.5f, 2f, 0.005f, "0.000"),
         ["l.intensity"] = new(0f, 10000f, 3f, 0.1f, "0.0"),
@@ -122,6 +127,24 @@ internal static class MaterialSheet
                 : Note("As imported (an edit makes it this instance's own)."));
         }
 
+        // Shared materials (Assets/Materials/*.material.json), when a project is open.
+        if (target.SharedNames is { } sharedNames)
+        {
+            rows.Add(Section("SHARED MATERIAL"));
+            rows.Add(new SheetRow(SheetRowKind.Choice, "m.shared", "Shared")
+            {
+                Options = ["None (its own)", .. sharedNames], Selected = target.SharedSelected + 1
+            });
+            rows.Add(new SheetRow(SheetRowKind.Buttons, "m.sharedAction", string.Empty)
+            {
+                Options = [target.SharedSelected < 0 ? "Save as Shared Material" : "Unlink (keep as its own)"]
+            });
+            if (target.SharedSelected >= 0)
+            {
+                rows.Add(Note(target.SharedUsers > 1 ? $"Shared: edits change all {target.SharedUsers} objects using it." : "Shared material: edits change the asset."));
+            }
+        }
+
         rows.Add(Section("SURFACE"));
         var preset = MaterialPresets.All.ToList().FindIndex(p => p.Apply(m, target.Color) == m);
         rows.Add(new SheetRow(SheetRowKind.Choice, "m.preset", "Preset")
@@ -170,6 +193,8 @@ internal static class MaterialSheet
 
         rows.Add(Slider("m.uvScaleX", "Tiling X", m.UvScaleX));
         rows.Add(Slider("m.uvScaleY", "Tiling Y", m.UvScaleY));
+        rows.Add(Slider("m.uvOffsetX", "Offset X", m.UvOffsetX));
+        rows.Add(Slider("m.uvOffsetY", "Offset Y", m.UvOffsetY));
 
         rows.Add(Section("STYLE"));
         if (m.Mode == ShadingMode.Toon)
@@ -265,6 +290,8 @@ internal static class MaterialSheet
             "m.occlusionStrength" => m with { OcclusionStrength = v },
             "m.uvScaleX" => m with { UvScaleX = v },
             "m.uvScaleY" => m with { UvScaleY = v },
+            "m.uvOffsetX" => m with { UvOffsetX = v },
+            "m.uvOffsetY" => m with { UvOffsetY = v },
             "m.toonBands" => m with { ToonBands = (int)MathF.Round(v) },
             "m.outlineThickness" => m with { OutlineThickness = v },
             _ => m
@@ -403,6 +430,7 @@ internal static class RenderingSheet
     public static readonly string[] RendererNames = ["Classic", "Universal"];
     public static readonly string[] QualityNames = ["Low", "Medium", "High", "Ultra", "Custom"];
     public static readonly string[] ViewportNames = ["As Project", "Low", "Medium", "High", "Ultra"];
+    public static readonly string[] ResolutionNames = ["Auto", "Native", "88%", "75%", "63%", "50%"];
     public static readonly string[] ToneNames = ["None", "Neutral", "Filmic"];
     public static readonly string[] AntiAliasingNames = ["MSAA", "FXAA", "Both", "Off"];
     public static readonly int[] ShadowSizes = [512, 1024, 2048, 4096];
@@ -518,10 +546,51 @@ internal static class RenderingSheet
     }
 
     /// <summary>The editor's 3D View preference choice.</summary>
-    public static EditorGraphicsPreferences ClickPreference(EditorGraphicsPreferences p, string key, SheetHitPart part, int index) =>
-        key == "e.viewport"
-            ? p with { ViewportQuality = (ViewportQuality)MaterialSheet.Step(part, index, (int)p.ViewportQuality, ViewportNames.Length) }
-            : p;
+    public static EditorGraphicsPreferences ClickPreference(EditorGraphicsPreferences p, string key, SheetHitPart part, int index) => key switch
+    {
+        "e.viewport" => p with { ViewportQuality = (ViewportQuality)MaterialSheet.Step(part, index, (int)p.ViewportQuality, ViewportNames.Length) },
+        "e.resolution" => p with { RenderResolution = (RenderResolutionPreference)MaterialSheet.Step(part, index, (int)p.RenderResolution, ResolutionNames.Length) },
+        "e.fullscreen" => p with { PlayFullscreen = (FullscreenKind)MaterialSheet.Step(part, index, (int)p.PlayFullscreen, FullscreenNames.Length) },
+        "e.fsmode" => WithFullscreenMode(p, MaterialSheet.Step(part, index, FullscreenModeIndex(p), global::System.Math.Max(1, FullscreenModeNames().Count))),
+        _ => p
+    };
+
+    public static readonly string[] FullscreenNames = ["Exclusive", "Borderless window"];
+
+    /// <summary>"Current (…)" first, then the monitor's modes.</summary>
+    public static IReadOnlyList<string> FullscreenModeNames()
+    {
+        var names = new List<string> { Platform.DisplayModes.Current is { } c ? "Current (" + c.Name + ")" : "Current" };
+        names.AddRange(Platform.DisplayModes.Available.Select(m => m.Name));
+        return names;
+    }
+
+    public static int FullscreenModeIndex(EditorGraphicsPreferences p)
+    {
+        if (p.ExclusiveWidth <= 0)
+        {
+            return 0;
+        }
+
+        var modes = Platform.DisplayModes.Available;
+        for (var i = 0; i < modes.Count; i++)
+        {
+            if (modes[i].Width == p.ExclusiveWidth && modes[i].Height == p.ExclusiveHeight && modes[i].RefreshRate == p.ExclusiveRefreshRate)
+            {
+                return i + 1;
+            }
+        }
+
+        return 0;
+    }
+
+    private static EditorGraphicsPreferences WithFullscreenMode(EditorGraphicsPreferences p, int index)
+    {
+        var modes = Platform.DisplayModes.Available;
+        return index <= 0 || index > modes.Count
+            ? p with { ExclusiveWidth = 0, ExclusiveHeight = 0, ExclusiveRefreshRate = 0 }
+            : p with { ExclusiveWidth = modes[index - 1].Width, ExclusiveHeight = modes[index - 1].Height, ExclusiveRefreshRate = modes[index - 1].RefreshRate };
+    }
 
     // Custom starts as a copy of the level the project was at, so nothing changes until a value is edited.
     private static GraphicsSettings ChooseQuality(GraphicsSettings s, QualityLevel level) =>

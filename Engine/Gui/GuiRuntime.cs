@@ -58,7 +58,7 @@ public enum GuiButtonEvent
 /// <see cref="ScriptRefocusDelayMilliseconds"/>, so a second Escape always reaches the editor (it stops Play).
 /// </para>
 /// </summary>
-public sealed class GuiRuntime : IDisposable
+public sealed partial class GuiRuntime : IDisposable
 {
     /// <summary>After Escape let go of a TextBox, how long scripts cannot focus one (the next Escape stops Play).</summary>
     public const int ScriptRefocusDelayMilliseconds = 1000;
@@ -196,6 +196,18 @@ public sealed class GuiRuntime : IDisposable
                 case EditorKey.Right:
                     CaretIndex = NextBoundary(text, CaretIndex);
                     break;
+                case EditorKey.Up when box.MultiLine:
+                    CaretIndex = LineMove(text, CaretIndex, -1);
+                    break;
+                case EditorKey.Down when box.MultiLine:
+                    CaretIndex = LineMove(text, CaretIndex, 1);
+                    break;
+                case EditorKey.Home when box.MultiLine:
+                    CaretIndex = text.LastIndexOf('\n', global::System.Math.Max(0, CaretIndex - 1)) is var home && home >= 0 && home < CaretIndex ? home + 1 : 0;
+                    break;
+                case EditorKey.End when box.MultiLine:
+                    CaretIndex = text.IndexOf('\n', CaretIndex) is var end && end >= 0 ? end : text.Length;
+                    break;
                 case EditorKey.Home or EditorKey.Up:
                     CaretIndex = 0;
                     break;
@@ -218,6 +230,9 @@ public sealed class GuiRuntime : IDisposable
                         Insert(box, pasted);
                     }
 
+                    break;
+                case EditorKey.Enter when box.MultiLine && !key.Control && !key.Super:
+                    Insert(box, "\n");
                     break;
                 case EditorKey.Enter:
                     var submitted = box.Text;
@@ -244,7 +259,9 @@ public sealed class GuiRuntime : IDisposable
     {
         var text0 = box.Text;
         var room = box.MaxLength - text0.EnumerateRunes().Count();
-        var insert = GuiTextBox.Normalize(text, global::System.Math.Max(0, room));
+        var insert = box.MultiLine
+            ? GuiTextBox.NormalizeMultiLine(text, global::System.Math.Max(0, room))
+            : GuiTextBox.Normalize(text, global::System.Math.Max(0, room));
         if (insert.Length == 0)
         {
             return;
@@ -254,6 +271,32 @@ public sealed class GuiRuntime : IDisposable
         box.Text = text0.Insert(caret, insert);
         CaretIndex = caret + insert.Length;
         _caretEpoch = Environment.TickCount64;
+    }
+
+    // The caret moved to the line above (-1) or below (1), at the same column or the line's end.
+    private static int LineMove(string text, int caret, int direction)
+    {
+        var lineStart = caret > 0 ? text.LastIndexOf('\n', caret - 1) + 1 : 0;
+        var column = caret - lineStart;
+        if (direction < 0)
+        {
+            if (lineStart == 0)
+            {
+                return 0;
+            }
+
+            var previousStart = lineStart >= 2 ? text.LastIndexOf('\n', lineStart - 2) + 1 : 0;
+            return global::System.Math.Min(previousStart + column, lineStart - 1);
+        }
+
+        var lineEnd = text.IndexOf('\n', caret);
+        if (lineEnd < 0)
+        {
+            return text.Length;
+        }
+
+        var nextEnd = text.IndexOf('\n', lineEnd + 1);
+        return global::System.Math.Min(lineEnd + 1 + column, nextEnd < 0 ? text.Length : nextEnd);
     }
 
     private static int PreviousBoundary(string text, int index) =>
@@ -309,120 +352,6 @@ public sealed class GuiRuntime : IDisposable
         return Layout.Update(Document, canvas);
     }
 
-    /// <summary>
-    /// One frame of pointer input. <paramref name="pointerInView"/> is false when the pointer is not over the game view
-    /// (outside it, or over editor chrome): then nothing is hit. Returns true when this frame's left press was taken by
-    /// a button (the caller must not use that press for anything else).
-    /// </summary>
-    public bool UpdatePointer(GuiRect canvas, float x, float y, bool pointerInView, bool leftPressed, bool leftHeld, bool leftReleased)
-    {
-        ObjectDisposedException.ThrowIf(IsDisposed, this);
-        var entries = Update(canvas);
-        var top = pointerInView ? TopTaker(entries, canvas, x, y) : null;
-        var hit = top is GuiButton { Enabled: true } ? top.Id : (int?)null;
-        SetPointerOver(hit);
-
-        // A TextBox: a press on it gives it the keyboard; a press anywhere else (or outside the game) lets go of it.
-        if (FocusedTextBoxId is { } focused && (!EffectivelyVisible(focused) || leftPressed && top?.Id != focused))
-        {
-            ReleaseFocus(submitted: false);
-        }
-
-        if (leftPressed && top is GuiTextBox box)
-        {
-            Focus(box.Id, byScript: false);
-        }
-
-        // A held button that is no longer clickable is let go: no click.
-        if (CapturedButtonId is { } held && !IsClickable(entries, canvas, held))
-        {
-            CapturedButtonId = null;
-            ButtonEvent?.Invoke(GuiButtonEvent.Released, held);
-        }
-
-        // A press on any visible button is used up (a disabled one just blocks); only an enabled one is captured.
-        var consumed = leftPressed && top is not null;
-        if (leftPressed && hit is { } pressed)
-        {
-            if (CapturedButtonId is { } previous && previous != pressed)
-            {
-                ButtonEvent?.Invoke(GuiButtonEvent.Released, previous);
-            }
-
-            CapturedButtonId = pressed;
-            ButtonEvent?.Invoke(GuiButtonEvent.Pressed, pressed);
-        }
-
-        if (CapturedButtonId is { } captured && (leftReleased || !leftHeld))
-        {
-            CapturedButtonId = null;
-            ButtonEvent?.Invoke(GuiButtonEvent.Released, captured);
-            if (leftReleased && hit == captured)
-            {
-                ButtonClicked?.Invoke(captured);
-            }
-        }
-
-        CapturedUnderPointer = CapturedButtonId is { } stillHeld && hit == stillHeld;
-        HoveredButtonId = CapturedButtonId is null && !leftHeld ? hit : null;
-        return consumed;
-    }
-
-    /// <summary>
-    /// The pointer left the game (a script tab covers it, Play is stopping): no hover, no capture, no click, and no
-    /// TextBox keeps the keyboard.
-    /// </summary>
-    public void CancelPointer()
-    {
-        ReleaseFocus(submitted: false);
-        SetPointerOver(null);
-        if (CapturedButtonId is { } held)
-        {
-            CapturedButtonId = null;
-            ButtonEvent?.Invoke(GuiButtonEvent.Released, held);
-        }
-
-        HoveredButtonId = null;
-        CapturedUnderPointer = false;
-    }
-
-    /// <summary>
-    /// A script changed the GUI: a hovered or held button that can no longer be clicked (hidden, disabled, no area, gone)
-    /// is let go now, by the same rule the next <see cref="UpdatePointer"/> would apply, so no click can follow.
-    /// </summary>
-    public void ReleaseUnclickable()
-    {
-        ObjectDisposedException.ThrowIf(IsDisposed, this);
-        if (FocusedTextBoxId is { } focused && !EffectivelyVisible(focused))
-        {
-            ReleaseFocus(submitted: false);
-        }
-
-        if (CapturedButtonId is null && HoveredButtonId is null && PointerOverButtonId is null)
-        {
-            return;
-        }
-
-        var canvas = Layout.Canvas;
-        var entries = Layout.Update(Document, canvas);
-        if (PointerOverButtonId is { } over && !IsClickable(entries, canvas, over))
-        {
-            SetPointerOver(null);
-        }
-
-        if (CapturedButtonId is { } held && !IsClickable(entries, canvas, held))
-        {
-            CapturedButtonId = null;
-            CapturedUnderPointer = false;
-            ButtonEvent?.Invoke(GuiButtonEvent.Released, held);
-        }
-
-        if (HoveredButtonId is { } hovered && !IsClickable(entries, canvas, hovered))
-        {
-            HoveredButtonId = null;
-        }
-    }
-
     /// <summary>How <paramref name="button"/> looks now: Pressed (captured and under the pointer), Hovered, or Normal.</summary>
     public GuiButtonVisual VisualOf(GuiButton button) =>
         button.Id == CapturedButtonId && CapturedUnderPointer ? GuiButtonVisual.Pressed
@@ -433,6 +362,7 @@ public sealed class GuiRuntime : IDisposable
     public void Dispose()
     {
         ButtonEvent = null;
+        ElementEvent = null;
         TextBoxFocused = null;
         TextBoxSubmitted = null;
         TextBoxFocusLost = null;
@@ -461,40 +391,4 @@ public sealed class GuiRuntime : IDisposable
             ButtonEvent?.Invoke(GuiButtonEvent.HoverEnter, entered);
         }
     }
-
-    // The topmost visible button (enabled or not) or TextBox under the point: the draw order walked backwards, Frames,
-    // Text, Images and hidden elements skipped.
-    private static GuiElement? TopTaker(IReadOnlyList<GuiLayoutEntry> entries, GuiRect canvas, float x, float y)
-    {
-        for (var i = entries.Count - 1; i >= 0; i--)
-        {
-            if (Occupies(entries[i], canvas) && entries[i].Rect.Contains(x, y) && canvas.Contains(x, y))
-            {
-                return entries[i].Element;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool IsClickable(IReadOnlyList<GuiLayoutEntry> entries, GuiRect canvas, int id)
-    {
-        foreach (var entry in entries)
-        {
-            if (entry.Element.Id == id)
-            {
-                return Clickable(entry, canvas);
-            }
-        }
-
-        return false;
-    }
-
-    // A visible, enabled button with some area inside the canvas.
-    private static bool Clickable(GuiLayoutEntry entry, GuiRect canvas) => entry.Element is GuiButton { Enabled: true } && Occupies(entry, canvas);
-
-    // A visible button (enabled or not) or TextBox with some area inside the canvas: it takes the pointer.
-    private static bool Occupies(GuiLayoutEntry entry, GuiRect canvas) =>
-        entry.Element is GuiButton or GuiTextBox && entry.Visible && entry.Rect.Width > 0f && entry.Rect.Height > 0f
-        && entry.Rect.X < canvas.Right && canvas.X < entry.Rect.Right && entry.Rect.Y < canvas.Bottom && canvas.Y < entry.Rect.Bottom;
 }

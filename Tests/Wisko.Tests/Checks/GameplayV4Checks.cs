@@ -137,7 +137,7 @@ internal static class GameplayV4Checks
             workspace.AddPart(part);
         }
 
-        var (play, log, faults) = Start(root, workspace);
+        var (play, _, faults) = Start(root, workspace);
         Step(play, 238, faults);
         report.Check("Belt A then belt B: the box transfers and travels along +Z", box1.Position.Z > 3f && box1.Position.X > 5f,
             $"box1 at {box1.Position.X:F2}, {box1.Position.Y:F2}, {box1.Position.Z:F2}");

@@ -317,10 +317,24 @@ public sealed class PhysicsWorld : IDisposable
     /// uses, at its current Size). Null for Parts physics does not simulate (imported models, or a Size that is not
     /// finite and positive).
     /// </summary>
-    public static float? AutoMassOf(Part part, PhysicsSettings? settings = null) =>
-        part.Model is null && PhysicsMath.IsFinite(part.Size) && part.Size.X > 0f && part.Size.Y > 0f && part.Size.Z > 0f
-            ? (settings ?? PhysicsSettings.Default).Density * PhysicsColliders.VolumeOf(part.ShapeType, part.Size)
-            : null;
+    public static float? AutoMassOf(Part part, PhysicsSettings? settings = null)
+    {
+        if (!PhysicsMath.IsFinite(part.Size) || part.Size.X <= 0f || part.Size.Y <= 0f || part.Size.Z <= 0f)
+        {
+            return null;
+        }
+
+        var density = (settings ?? PhysicsSettings.Default).Density;
+        if (part.Model is not null)
+        {
+            // A model with a collider has the mass of its collider's volume.
+            return PhysicsColliders.ModelVolume(part) is { } modelVolume ? density * modelVolume : null;
+        }
+
+        // A primitive with a Box, Sphere or Capsule collider weighs what that collider holds.
+        var own = PhysicsColliders.VolumeOf(part.ShapeType, part.Size);
+        return density * (PhysicsColliders.Resolve(part, PhysicsBodyKind.Dynamic) is ColliderShape.Default ? own : PhysicsColliders.ModelVolume(part) ?? own);
+    }
 
     /// <summary>Anchored without scripts: static. Anchored with scripts (they may move it): kinematic. Otherwise dynamic.</summary>
     public static PhysicsBodyKind KindFor(Part part) => KindFor(part.Anchored, part.Scripts.Count > 0);
@@ -349,16 +363,26 @@ public sealed class PhysicsWorld : IDisposable
     public int AddParts(IEnumerable<Part> parts)
     {
         var added = 0;
+        var decorative = 0;
         foreach (var part in parts)
         {
             if (TryAddPart(part, out var reason))
             {
                 added++;
             }
+            else if (part.Model is not null && !part.CanCollide && part.Collider == ColliderShape.Default)
+            {
+                decorative++; // decoration on purpose: one summary line, not one per model
+            }
             else
             {
                 Console.WriteLine($"[Physics] '{part.Name}' not simulated: {reason}");
             }
+        }
+
+        if (decorative > 0)
+        {
+            Console.WriteLine($"[Physics] {decorative} imported models with CanCollide off and no collider are not simulated (decoration)");
         }
 
         return added;
@@ -378,9 +402,11 @@ public sealed class PhysicsWorld : IDisposable
             return false;
         }
 
-        if (part.Model is not null)
+        var scripted = part.Scripts.Count > 0;
+        var kind = KindFor(part.Anchored, scripted);
+        if (PhysicsColliders.Resolve(part, kind) is not { } shape)
         {
-            reason = "imported model colliders are not supported yet";
+            reason = "an imported model without a collider (Collider: Default; choose one in the Physics panel)";
             return false;
         }
 
@@ -390,9 +416,8 @@ public sealed class PhysicsWorld : IDisposable
             return false;
         }
 
-        var collider = _colliders.Get(part.ShapeType, part.Size);
-        var scripted = part.Scripts.Count > 0;
-        var entry = new Entry(part, KindFor(part.Anchored, scripted), collider, ++_nextSequence) { Scripted = scripted };
+        var collider = _colliders.Get(part, shape);
+        var entry = new Entry(part, kind, collider, ++_nextSequence) { Scripted = scripted, Shape = shape };
         AddCollidable(entry);
         _entries.Add(part, entry);
         return true;
@@ -426,6 +451,13 @@ public sealed class PhysicsWorld : IDisposable
         if (kind != PhysicsBodyKind.Dynamic)
         {
             ClearForces(entry);
+        }
+
+        // Auto and Mesh resolve by kind (a model's exact triangles only while physics does not move it).
+        if (PhysicsColliders.Resolve(part, kind) is { } shape && shape != entry.Shape)
+        {
+            entry.Shape = shape;
+            entry.Collider = _colliders.Get(part, shape);
         }
 
         AddCollidable(entry);
@@ -1184,6 +1216,13 @@ public sealed class PhysicsWorld : IDisposable
 
         SetMaterial(entry);
         WakeContactPartners(entry);
+
+        // A new collider choice rebuilds the shape (a model on Default keeps its body until Stop).
+        if (PhysicsColliders.Resolve(part, entry.Kind) is { } shape && shape != entry.Shape)
+        {
+            RebuildCollider(entry);
+        }
+
         if (entry.Kind == PhysicsBodyKind.Static)
         {
             _simulation.Statics.ApplyDescription(entry.Static, new StaticDescription(_simulation.Statics.GetStaticReference(entry.Static).Pose, entry.Collider.Index));
@@ -1192,6 +1231,7 @@ public sealed class PhysicsWorld : IDisposable
 
         var body = _simulation.Bodies.GetBodyReference(entry.Body);
         body.Awake = true;
+        body.Collidable.Continuity = ContinuityOf(entry);
         if (entry.Kind == PhysicsBodyKind.Dynamic)
         {
             var mass = MassOf(part, entry.Collider);
@@ -1768,6 +1808,7 @@ public sealed class PhysicsWorld : IDisposable
         var collider = entry.Collider;
         var pose = PoseOf(part, collider);
         var material = MaterialOf(entry);
+        var continuity = ContinuityOf(entry);
         switch (entry.Kind)
         {
             case PhysicsBodyKind.Static:
@@ -1791,7 +1832,7 @@ public sealed class PhysicsWorld : IDisposable
                 entry.Body = _simulation.Bodies.Add(BodyDescription.CreateDynamic(
                     pose,
                     InertiaOf(entry, collider, entry.Mass),
-                    new CollidableDescription(collider.Index, ContinuousDetection.Passive),
+                    new CollidableDescription(collider.Index, continuity),
                     new BodyActivityDescription(Settings.SleepThreshold)));
                 _materials.Set(entry.Body, material);
                 Store(ref _bodyEntries, entry.Body.Value, entry);
@@ -2009,8 +2050,16 @@ public sealed class PhysicsWorld : IDisposable
         var dynamic = entry.Kind == PhysicsBodyKind.Dynamic;
         return new(entry.Part.Friction, entry.Part.CanCollide, Gravity: !dynamic || entry.Part.GravityEnabled,
             entry.Part.IsTrigger, IsEnvironment: false, entry.ReportsContacts, entry.CollisionGroup, entry.Layer, entry.Sequence,
-            dynamic ? entry.GravityScale : 1f, dynamic ? entry.LinearDamping : 0f, dynamic ? entry.AngularDamping : 0f);
+            dynamic ? entry.GravityScale : 1f, dynamic ? entry.LinearDamping : 0f, dynamic ? entry.AngularDamping : 0f,
+            entry.Part.CanTouch);
     }
+
+    // Continuous collision (Part.ContinuousCollision) for a dynamic body: swept between steps so a fast one cannot
+    // tunnel through thin walls. Others are passive (the default before Wisko 1.0.0).
+    private static ContinuousDetection ContinuityOf(Entry entry) =>
+        entry.Kind == PhysicsBodyKind.Dynamic && entry.Part.ContinuousCollision
+            ? ContinuousDetection.Continuous(1e-3f, 1e-3f)
+            : ContinuousDetection.Passive;
 
     // A dynamic body's inertia for its mass; a rotation-locked one has none to turn with (infinite inertia).
     private static BodyInertia InertiaOf(Entry entry, PhysicsCollider collider, float mass)
@@ -2055,10 +2104,11 @@ public sealed class PhysicsWorld : IDisposable
     // What a ray can hit: the environment, triggers and Parts that collide (a Part that does neither is passed through).
     private static bool RayHits(PhysicsMaterial material) => material.IsEnvironment || material.IsTrigger || material.CanCollide;
 
-    // Whether a query takes this collidable (entry null: the environment): what a ray can hit at all, then the filter.
+    // Whether a query takes this collidable (entry null: the environment): what a ray can hit at all (a Part with
+    // CanQuery off never), then the filter.
     private bool Accepts(PhysicsQueryFilter? filter, Entry? entry, PhysicsMaterial material)
     {
-        if (!RayHits(material))
+        if (!RayHits(material) || entry is { Part.CanQuery: false })
         {
             return false;
         }
@@ -2105,7 +2155,7 @@ public sealed class PhysicsWorld : IDisposable
             }
 
             // The Part added first leads the pair; the environment is only ever the other side.
-            var (first, other) = a is null ? (b!, (Entry?)null)
+            var (first, other) = a is null ? (b!, null)
                 : b is null ? (a, null)
                 : a.Sequence < b.Sequence ? (a, b) : (b, a);
             var key = ContactKey(first, other);
@@ -2318,7 +2368,9 @@ public sealed class PhysicsWorld : IDisposable
     private void RebuildCollider(Entry entry)
     {
         var part = entry.Part;
-        var collider = _colliders.Get(part.ShapeType, part.Size);
+        var shape = PhysicsColliders.Resolve(part, entry.Kind) ?? ColliderShape.Box;
+        var collider = _colliders.Get(part, shape);
+        entry.Shape = shape;
         entry.Collider = collider;
         var pose = PoseOf(part, collider);
         switch (entry.Kind)
@@ -2452,6 +2504,9 @@ public sealed class PhysicsWorld : IDisposable
         public bool Removed { get; set; }
 
         public PhysicsCollider Collider { get; set; } = collider;
+
+        // The collider choice it was built with, resolved for its kind (Default: a primitive's own shape).
+        public ColliderShape Shape { get; set; }
 
         public float Mass { get; set; }
 

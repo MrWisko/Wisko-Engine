@@ -421,7 +421,7 @@ internal static partial class GameplayV5Checks
         Run(s, 5);
         var shaking = camera.Position;
         Run(s, 60);
-        report.Check("V5 Cameras: shake moves what is shown, then settles", Dist(beforeShake, shaking) > 0.05f && s.Play.Gameplay!.Cameras.IsShaking == false);
+        report.Check("V5 Cameras: shake moves what is shown, then settles", Dist(beforeShake, shaking) > 0.05f && !s.Play.Gameplay!.Cameras.IsShaking);
         Run(s, 10);
         AssertNoFaults(report, "V5 Cameras", s.Faults);
         AssertLuaChecks(report, "V5 Cameras", s.Log, ["created", "duplicate_name_refused", "look_at_turns", "not_active_yet", "feed_refused_without_renderer",

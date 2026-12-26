@@ -153,7 +153,7 @@ public sealed partial class Renderer
         _animationScroll = ScrollToShow(_animationClip, clips.Count, 0);
     }
 
-    private static IReadOnlyList<AnimationClip> ClipsOf(Part? part) => part?.Model?.Asset?.Animation.Clips ?? (IReadOnlyList<AnimationClip>)[];
+    private static IReadOnlyList<AnimationClip> ClipsOf(Part? part) => part?.Model?.Asset?.Animation.Clips ?? [];
 
     private static int ScrollToShow(int index, int count, int scroll)
     {

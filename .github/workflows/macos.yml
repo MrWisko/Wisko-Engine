@@ -1,16 +1,17 @@
 # Wisko on macOS (Apple Silicon): build, tests, native libraries, Metal, app bundle.
 #
-# Runs on every push to main, on pull requests (documentation-only changes skipped) and by hand (Actions > macOS > Run
-# workflow). See docs/macos.md for what this workflow can and cannot verify (a hosted runner is a virtual machine without
+# Automatic runs are suspended while macOS development is (docs/macos.md): it runs only by hand (Actions > macOS > Run
+# workflow). To resume them, restore the push and pull_request triggers below (documentation-only changes skipped). See docs/macos.md for what this workflow can and cannot verify (a hosted runner is a virtual machine without
 # a real GPU or display).
 name: macOS
 
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**/*.md", "docs/**"]
-  pull_request:
-    paths-ignore: ["**/*.md", "docs/**"]
+  # Suspended with macOS development; restore to resume automatic builds:
+  # push:
+  #   branches: [main]
+  #   paths-ignore: ["**/*.md", "docs/**"]
+  # pull_request:
+  #   paths-ignore: ["**/*.md", "docs/**"]
   workflow_dispatch:
     inputs:
       gui_probe:

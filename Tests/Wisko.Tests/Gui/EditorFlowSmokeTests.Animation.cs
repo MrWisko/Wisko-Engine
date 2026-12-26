@@ -350,9 +350,29 @@ internal static partial class EditorFlowSmokeTests
             Step = "release: stop";
             yield return 70;
             Check("Lua: standing still again crossfades back to Idle", robot.Animator?.CurrentClip?.Name == "Idle", robot.Animator?.CurrentClip?.Name);
-            Step = "Space: jump";
+            // The script jumps only when the body stands on the ground on the frame Space goes down (a one-frame press
+            // here): first the body has settled (its height unchanged for 5 frames, at most 3 s), as a player standing still.
+            Step = "Space: jump (once the body has settled)";
+            var body = PartNamed("PlayerBody");
+            var settle = System.Diagnostics.Stopwatch.StartNew();
+            var lastY = body.Position.Y;
+            var still = 0;
+            while (still < 5 && settle.Elapsed.TotalSeconds < 3)
+            {
+                yield return 1;
+                still = MathF.Abs(body.Position.Y - lastY) < 1e-4f ? still + 1 : 0;
+                lastY = body.Position.Y;
+            }
+
+            var bodyBefore = body.Position.Y;
             PressKey(Keys.Space);
-            yield return 8;
+            TestReport.Info(System.FormattableString.Invariant($"Jump diagnostics: body y {bodyBefore:0.0000} on the press frame, settled for {still} frames after {settle.Elapsed.TotalSeconds:0.00} s"));
+            // Checked while the one-shot clip plays: 8 frames at 60 Hz, as time (a fixed count of slow frames outlasted it).
+            foreach (var wait in WaitSeconds(8 / 60.0))
+            {
+                yield return wait;
+            }
+
             Check("Lua: Space plays Jump once", robot.Animator is { CurrentClip.Name: "Jump", Loop: false }, robot.Animator?.CurrentClip?.Name);
             foreach (var wait in Shot("anim-12-jump"))
             {
@@ -363,7 +383,11 @@ internal static partial class EditorFlowSmokeTests
             Check("Lua: after landing the movement clips take over again", robot.Animator?.CurrentClip?.Name == "Idle", robot.Animator?.CurrentClip?.Name);
             Step = "E: wave";
             PressKey(Keys.E);
-            yield return 30;
+            foreach (var wait in WaitSeconds(30 / 60.0))
+            {
+                yield return wait;
+            }
+
             Check("Lua: E plays the one-shot Wave", robot.Animator is { CurrentClip.Name: "Wave", Loop: false }, robot.Animator?.CurrentClip?.Name);
             foreach (var wait in Shot("anim-13-wave"))
             {

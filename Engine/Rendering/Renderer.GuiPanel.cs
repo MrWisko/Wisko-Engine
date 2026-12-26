@@ -1,4 +1,5 @@
 using System.Globalization;
+using Wisko.Engine.Assets;
 using Wisko.Engine.Editor;
 using Wisko.Engine.Gui;
 using Wisko.Engine.Input;
@@ -161,7 +162,31 @@ public sealed partial class Renderer
         switch (control.Kind)
         {
             case GuiPanelControlKind.Field:
-                BeginGuiField(control.Prop, inTree: false);
+                BeginGuiField(control.Prop, inTree: false, control.Key);
+                break;
+            case GuiPanelControlKind.Checkbox when control.Prop == GuiProp.Extended && control.Key is { } flag:
+                ChangeGuiElement(GuiPanel.Words(flag), element =>
+                {
+                    if (GuiPropertyRegistry.Find(element.Type, flag) is { Set: { } set } property && property.Get(element) is bool on)
+                    {
+                        set(element, !on);
+                    }
+                });
+                break;
+            case GuiPanelControlKind.Cycle when control.Key is { } choice:
+                // The next value of the list (after the last: the first).
+                ChangeGuiElement(GuiPanel.Words(choice), element =>
+                {
+                    if (GuiPropertyRegistry.Find(element.Type, choice) is { Set: { } set } property && property.Get(element) is Enum current)
+                    {
+                        var values = Enum.GetValues(current.GetType());
+                        var index = Array.IndexOf(values, current);
+                        set(element, values.GetValue((index + 1) % values.Length));
+                    }
+                });
+                break;
+            case GuiPanelControlKind.Toggle when control.Prop == GuiProp.Place && control.Key is { } place:
+                ChangeGuiElement("Place", element => PlaceGuiElement(element, place));
                 break;
             case GuiPanelControlKind.Checkbox when control.Prop == GuiProp.Visible:
                 ChangeGuiElement("Visible", element => element.Visible = !element.Visible);
@@ -212,7 +237,8 @@ public sealed partial class Renderer
         }
     }
 
-    // Drop: onto the Canvas or a Frame, as its last child; onto a Text or Button, right after it in its parent.
+    // Drop: onto the Canvas, a Frame or a ScrollFrame, as its last child; onto any other element, right after it in its
+    // parent (the same containers as adding an element).
     private void DropGuiElement(GuiElement element, GuiTreeRow target)
     {
         if (ReferenceEquals(target.Element, element))
@@ -226,9 +252,9 @@ public sealed partial class Renderer
         {
             parent = Gui.Canvas;
         }
-        else if (target.Element is GuiFrame frame)
+        else if (target.Element is GuiFrame or GuiScrollFrame)
         {
-            parent = frame;
+            parent = target.Element;
         }
         else
         {
@@ -318,7 +344,17 @@ public sealed partial class Renderer
 
     // ---- Typed values ----
 
-    private void BeginGuiField(GuiProp prop, bool inTree)
+    // A place preset "ax,ay": that anchor point, at that fraction of the parent (offsets 0).
+    private static void PlaceGuiElement(GuiElement element, string place)
+    {
+        var parts = place.Split(',');
+        var ax = float.Parse(parts[0], CultureInfo.InvariantCulture);
+        var ay = float.Parse(parts[1], CultureInfo.InvariantCulture);
+        element.AnchorPoint = new GuiPoint(ax, ay);
+        element.Position = new GuiDim2(ax, 0f, ay, 0f);
+    }
+
+    private void BeginGuiField(GuiProp prop, bool inTree, string? key = null)
     {
         if (_playMode.IsPlaying)
         {
@@ -331,20 +367,26 @@ public sealed partial class Renderer
             return;
         }
 
-        if (_guiFieldEdit is { } current && current.Prop == prop && current.InTree == inTree && current.ElementId == element.Id)
+        if (_guiFieldEdit is { } current && current.Prop == prop && current.Key == key && current.InTree == inTree && current.ElementId == element.Id)
         {
             current.SelectAll = false;
             return;
         }
 
-        _guiFieldEdit = new GuiFieldEdit(prop, element.Id, GuiPanel.ValueText(prop, element), inTree);
+        if (_guiFieldEdit is not null)
+        {
+            // Moving from one field to another: the first one's value is kept, as a click away would.
+            CommitGuiField(keepOpenWhenInvalid: false);
+        }
+
+        _guiFieldEdit = new GuiFieldEdit(prop, element.Id, key is null ? GuiPanel.ValueText(prop, element) : GuiPanel.ExtendedText(element, key), inTree) { Key = key };
     }
 
     private UiBox? EditBox(GuiFieldEdit edit)
     {
         if (!edit.InTree)
         {
-            return _guiPanel.ControlBox(edit.Prop);
+            return _guiPanel.ControlBox(edit.Prop, edit.Key);
         }
 
         foreach (var row in _guiPanel.Rows)
@@ -358,7 +400,7 @@ public sealed partial class Renderer
         return null;
     }
 
-    private static bool IsTextProp(GuiProp prop) => prop is GuiProp.Name or GuiProp.Text;
+    private static bool IsTextProp(GuiProp prop) => prop is GuiProp.Name or GuiProp.Text or GuiProp.ImagePath;
 
     private static bool IsColorProp(GuiProp prop) => prop is GuiProp.BackgroundColor or GuiProp.TextColor;
 
@@ -370,10 +412,11 @@ public sealed partial class Renderer
             edit.SelectAll = false;
         }
 
-        var maxLength = IsTextProp(edit.Prop) ? 200 : 24;
+        var maxLength = edit.Prop == GuiProp.Extended ? 1000 : IsTextProp(edit.Prop) ? 200 : 24;
         foreach (var ch in input.TextInputCharacters)
         {
-            var accepted = IsTextProp(edit.Prop) ? !char.IsControl(ch)
+            // A generated property takes any text: the registry reads it as the property's type when it is applied.
+            var accepted = IsTextProp(edit.Prop) || edit.Prop == GuiProp.Extended ? !char.IsControl(ch)
                 : IsColorProp(edit.Prop) ? char.IsAsciiHexDigit(ch) || ch == '#'
                 : char.IsAsciiDigit(ch) || ch is '.' or ',' or '-' or '+' or 'e' or 'E';
             if (!accepted)
@@ -417,11 +460,48 @@ public sealed partial class Renderer
         var text = IsTextProp(edit.Prop) ? edit.Text : edit.Text.Trim();
         string? problem = null;
         Action<GuiElement>? apply = null;
-        var label = edit.InTree || edit.Prop == GuiProp.Name ? "Rename" : LabelOf(edit.Prop);
+        var label = edit.InTree || edit.Prop == GuiProp.Name ? "Rename" : edit.Key is { } key ? GuiPanel.Words(key) : LabelOf(edit.Prop);
         switch (edit.Prop)
         {
+            case GuiProp.Extended:
+                if (edit.Key is not { } name || GuiPropertyRegistry.Find(element.Type, name) is not { Set: { } set } property)
+                {
+                    break;
+                }
+
+                if (GuiPropertyRegistry.TryParse(edit.Text, property.ValueType, out var parsed))
+                {
+                    apply = e => set(e, parsed);
+                }
+                else
+                {
+                    problem = $"{GuiPanel.Words(name)}: {ExpectedText(property.ValueType)}";
+                }
+
+                break;
             case GuiProp.Name:
                 apply = e => e.Name = text;
+                break;
+            case GuiProp.ImagePath:
+                // The same rule as scripts' paths: inside the project's Assets folder, or empty for no picture.
+                if (text.Trim().Length == 0)
+                {
+                    apply = e => ((GuiImage)e).Image = string.Empty;
+                }
+                else if (ProjectAssetPaths.TryNormalize(text, out var picture))
+                {
+                    if (_projectRoot is { } root && !File.Exists(Path.Combine(root, picture)))
+                    {
+                        _toast.Show($"{picture} is not in the project yet: the picture shows once it is.");
+                    }
+
+                    apply = e => ((GuiImage)e).Image = picture;
+                }
+                else
+                {
+                    problem = "Picture: a project path such as Assets/Images/Logo.png (or empty for none).";
+                }
+
                 break;
             case GuiProp.Text:
                 apply = e =>
@@ -524,6 +604,18 @@ public sealed partial class Renderer
         }
     }
 
+    // What a generated property's field takes, for the message when typed text is not one.
+    private static string ExpectedText(Type type) => type switch
+    {
+        _ when type == typeof(int) => "enter a whole number.",
+        _ when type == typeof(float) || type == typeof(double) => "enter a number.",
+        _ when type == typeof(GuiRgba) => "enter a colour as #RRGGBB or #RRGGBBAA.",
+        _ when type == typeof(GuiVector2) => "enter two numbers: x, y.",
+        _ when type == typeof(GuiDim2) => "enter four numbers: x scale, x offset, y scale, y offset.",
+        _ when type.IsEnum => "one of " + string.Join(", ", Enum.GetNames(type)) + ".",
+        _ => "that value can't be used."
+    };
+
     private static string LabelOf(GuiProp prop) => prop switch
     {
         GuiProp.ZOrder => "ZOrder",
@@ -534,6 +626,7 @@ public sealed partial class Renderer
         GuiProp.TextColor => "Text Color",
         GuiProp.Text => "Text",
         GuiProp.FontSize => "Font Size",
+        GuiProp.ImagePath => "Picture",
         _ => prop.ToString()
     };
 
@@ -686,7 +779,7 @@ public sealed partial class Renderer
         var drop = _guiTreeDrag is { Dragging: true } ? RowAt(_lastMouseX, _lastMouseY) : null;
         var edit = _guiFieldEdit;
         _guiPanel.Render(GuiPanelRect, new GuiPanelView(_guiSelection.SelectedId, !_playMode.IsPlaying, edit?.Prop, edit?.InTree == true, edit?.Text ?? string.Empty,
-            edit?.SelectAll == true, _editorClock % 1d < 0.6d, drop, _lastMouseX, _lastMouseY), _width, _height, dpiScale);
+            edit?.SelectAll == true, _editorClock % 1d < 0.6d, drop, _lastMouseX, _lastMouseY, edit?.Key), _width, _height, dpiScale);
     }
 
     private sealed class GuiFieldEdit(GuiProp prop, int elementId, string initialText, bool inTree)
@@ -698,6 +791,9 @@ public sealed partial class Renderer
         public string InitialText { get; } = initialText;
 
         public bool InTree { get; } = inTree;
+
+        /// <summary>A generated property's name (Prop is Extended).</summary>
+        public string? Key { get; init; }
 
         public string Text { get; set; } = initialText;
 

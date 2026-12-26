@@ -21,7 +21,7 @@ namespace Wisko.Engine.Scripting;
 /// </summary>
 internal sealed unsafe class LuaMemoryLimit : IDisposable
 {
-    private const string LuaLibrary = "lua54";
+    internal const string LuaLibrary = "lua54";
 
     [StructLayout(LayoutKind.Sequential)]
     private struct State

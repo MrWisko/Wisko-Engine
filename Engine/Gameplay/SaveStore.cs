@@ -34,6 +34,17 @@ public sealed partial class SaveStore
         _folder = string.IsNullOrEmpty(projectRoot) ? null : Path.Combine(Path.GetFullPath(projectRoot), FolderName);
     }
 
+    private SaveStore(string folder, bool _)
+    {
+        _folder = Path.GetFullPath(folder);
+    }
+
+    /// <summary>
+    /// Saves in <paramref name="savesFolder"/> itself instead of a project's Saves folder (an exported game
+    /// saves in the player's own folder, never inside the installed game). The same slot rules apply.
+    /// </summary>
+    public static SaveStore InFolder(string savesFolder) => new(savesFolder, true);
+
     /// <summary>Saving is possible (a project folder exists to save in).</summary>
     public bool Available => _folder is not null;
 

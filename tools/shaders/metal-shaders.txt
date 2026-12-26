@@ -1,0 +1,42 @@
+# Wisko's bgfx shaders for Metal: the one list that tools/shaders/metal-shaders.sh compiles and checks, and that the
+# headless "Shader toolchain" checks compare with the embedded binaries. Paths are relative to
+# Engine/Rendering/Backend/Bgfx/Shaders. Every compiled/metal/*.bin must appear here exactly once.
+#
+# output                      source              stage     varyingdef             defines (comma-separated, - for none)
+compiled/metal/vs_ui.bin         vs_ui.sc         vertex    varying.def.sc         -
+compiled/metal/fs_ui_solid.bin   fs_ui_solid.sc   fragment  varying.def.sc         -
+compiled/metal/fs_ui_text.bin    fs_ui_text.sc    fragment  varying.def.sc         -
+compiled/metal/fs_ui_image.bin   fs_ui_image.sc   fragment  varying.def.sc         -
+compiled/metal/vs_unlit.bin      vs_unlit.sc      vertex    varying.world.def.sc   -
+compiled/metal/vs_lit.bin        vs_lit.sc        vertex    varying.world.def.sc   -
+compiled/metal/vs_env.bin        vs_env.sc        vertex    varying.world.def.sc   -
+compiled/metal/vs_atmo_sky.bin   vs_atmo_sky.sc   vertex    varying.world.def.sc   -
+compiled/metal/vs_world_text.bin vs_world_text.sc vertex    varying.world.def.sc   -
+compiled/metal/fs_unlit.bin      fs_unlit.sc      fragment  varying.world.def.sc   -
+compiled/metal/fs_lit.bin        fs_lit.sc        fragment  varying.world.def.sc   -
+compiled/metal/fs_env.bin        fs_env.sc        fragment  varying.world.def.sc   -
+compiled/metal/fs_atmo_sky.bin   fs_atmo_sky.sc   fragment  varying.world.def.sc   -
+compiled/metal/fs_world_text.bin fs_world_text.sc fragment  varying.world.def.sc   -
+
+# Universal renderer on Metal (M2+): sources in universal/, the shared shading library from
+# Engine/Rendering/Universal/Shaders (shared/*.glsl) and atmosphere.sh.
+compiled/metal/universal/vs_u_surface.bin         universal/vs_u_surface.sc     vertex    universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_surface.bin         universal/fs_u_surface.sc     fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_surface_direct.bin  universal/fs_u_surface.sc     fragment  universal/varying.universal.def.sc  DIRECT_OUTPUT
+compiled/metal/universal/vs_u_fullscreen.bin      universal/vs_u_fullscreen.sc  vertex    universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_sky.bin             universal/fs_u_sky.sc         fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_sky_direct.bin      universal/fs_u_sky.sc         fragment  universal/varying.universal.def.sc  DIRECT_OUTPUT
+compiled/metal/universal/fs_u_composite.bin       universal/fs_u_composite.sc   fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_depth_copy.bin      universal/fs_u_depth_copy.sc  fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/vs_u_depth.bin           universal/vs_u_depth.sc       vertex    universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_depth.bin           universal/fs_u_depth.sc       fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_depth_distance.bin  universal/fs_u_depth.sc       fragment  universal/varying.universal.def.sc  DISTANCE_DEPTH
+compiled/metal/universal/vs_u_outline.bin         universal/vs_u_outline.sc     vertex    universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_outline.bin         universal/fs_u_outline.sc     fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_outline_direct.bin  universal/fs_u_outline.sc     fragment  universal/varying.universal.def.sc  DIRECT_OUTPUT
+compiled/metal/universal/fs_u_env_prefilter.bin   universal/fs_u_env_prefilter.sc  fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_brdf_lut.bin        universal/fs_u_brdf_lut.sc       fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_bloom.bin           universal/fs_u_bloom.sc          fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_ssao.bin            universal/fs_u_ssao.sc           fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_ssao_blur.bin       universal/fs_u_ssao_blur.sc      fragment  universal/varying.universal.def.sc  -
+compiled/metal/universal/fs_u_fxaa.bin            universal/fs_u_fxaa.sc           fragment  universal/varying.universal.def.sc  -

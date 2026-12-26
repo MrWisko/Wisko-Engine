@@ -184,10 +184,10 @@ internal static partial class EditorFlowSmokeTests
             TestReport.Info($"Graphics {label}: universal={Renderer.UsingUniversal} healthy={u?.Healthy} reason={u?.FailureReason ?? "-"} "
                 + $"items={stats?.Items} drawn={stats?.ItemsDrawn} culled={stats?.ItemsCulled} lights={stats?.Lights} "
                 + $"surface={stats?.SurfaceDrawCalls} shadow={stats?.ShadowDrawCalls} post={stats?.PostPasses} tris={stats?.Triangles} "
-                + $"maps={stats?.ShadowMapsRendered} gpu={(u?.GpuBytes ?? 0) / 1048576.0:F1} MB shaders={u?.Shaders.CompiledCount}");
+                + $"maps={stats?.ShadowMapsRendered} gpu={(u?.GpuBytes ?? 0) / 1048576.0:F1} MB shaders={u?.ProgramCount}");
             if (u is not null)
             {
-                foreach (var error in u.Shaders.Errors.Take(6))
+                foreach (var error in u.ProgramErrors.Take(6))
                 {
                     TestReport.Info($"Graphics shader error: {error}");
                 }

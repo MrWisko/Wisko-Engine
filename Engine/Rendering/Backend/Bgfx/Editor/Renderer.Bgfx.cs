@@ -41,6 +41,9 @@ public sealed partial class Renderer
         _worldExplorer.Initialize(ui);
         _colorPanel.Initialize(ui);
         _toast.Initialize(ui);
+        _statistics.Initialize(ui);
+        _audioPanel.Initialize(ui);
+        _spritePanel.Initialize(ui);
         _boxSelectionRenderer.Initialize(ui);
         _dimensionLabels.InitializeLayout(ui.Fonts); // same glyph atlas as the bgfx UI
         _bgfxMoveGizmo.Initialize();
@@ -48,6 +51,7 @@ public sealed partial class Renderer
         _bgfxResizeGizmo.Initialize();
 
         InitializeEditorState(scene, workspace, selection);
+        InitializeUniversalBgfx();
     }
 
     private void RenderBgfx()
@@ -73,12 +77,31 @@ public sealed partial class Renderer
         graphics.SetCamera(world, view, projection);
         graphics.SetAtmosphere(BuildAtmosphereUniforms(aspect));
 
-        SubmitWorldBgfx(graphics, world, writeSelectionStencil: true);
+        // The Universal renderer on Metal (development flag): the scene, its depth and the selection stencil into view 0;
+        // otherwise Classic's world. The overlays below draw on top either way.
+        var universal = BeginUniversalFrame();
+        if (universal)
+        {
+            var backend = _universal!.Bgfx!;
+            backend.RenderMain(global::Wisko.Engine.Rendering.Universal.ViewSetup.FromCamera(_camera, aspect, _fbWidth, _fbHeight), _fbWidth, _fbHeight,
+                OverlaysReadDepth(), new global::Wisko.Engine.Rendering.Universal.ResolutionContext(DpiScale, EffectiveQualityLevel, EditorGraphics.RenderResolution));
+            _resolutionNote = backend.Resolution is { } r
+                ? $"{RenderingSheet.ResolutionNames[(int)EditorGraphics.RenderResolution]}: {r.Percent}% ({r.Width}x{r.Height} of {_fbWidth}x{_fbHeight})"
+                : null;
+        }
+        else
+        {
+            SubmitWorldBgfx(graphics, world, writeSelectionStencil: true);
+        }
 
         // While playing: scripts' particles and debug lines (transient geometry, not yet run on macOS).
         SubmitGameplayBgfx(graphics, world);
-        _partRenderer.SubmitOutlinesBgfx(graphics, world, _camera);
-        SubmitLightGizmosBgfx(graphics, world); // light icons, a selected light's reach, the selected baseplate's outline
+        if (!ImmersivePlaying)
+        {
+            _partRenderer.SubmitOutlinesBgfx(graphics, world, _camera);
+            SubmitLightGizmosBgfx(graphics, world);
+        }
+        // (Immersive Play: no editor overlays.) // light icons, a selected light's reach, the selected baseplate's outline
 
         // Gizmos are editing handles: hidden while playing (the selection outline stays).
         var selected = _playMode.IsPlaying || _toolBench.Current == ToolBenchSection.UI ? null : _selection?.SelectedPart;
@@ -105,6 +128,27 @@ public sealed partial class Renderer
 
         _bgfxUi!.BeginFrame(_width, _height, _fbWidth, _fbHeight);
         RenderScreenUi();
+        EndUniversalFrame(publishStatistics: true);
+    }
+
+    // Whether an overlay drawn after the world depth-tests against it: selection outlines, light gizmos, and while playing
+    // the scripts' particles and debug lines (gizmo handles and labels draw over everything).
+    private bool OverlaysReadDepth()
+    {
+        if (_playMode.IsPlaying || (_selection?.SelectedParts.Count ?? 0) > 0)
+        {
+            return true;
+        }
+
+        foreach (var part in _workspace!.Parts)
+        {
+            if (part.Light is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Atmosphere sky first (no depth), then the environment (depth LESS + write) and the lit parts, all with this
@@ -148,12 +192,25 @@ public sealed partial class Renderer
         var aspect = _width / (float)global::System.Math.Max(_height, 1);
         var view = _camera.ViewMatrix;
         var projection = _camera.GetProjectionMatrix(aspect);
+        var universal = BeginUniversalFrame();
         var captured = graphics.TryCaptureWorld(_fbWidth, _fbHeight, captureView =>
         {
             graphics.SetCamera(captureView, view, projection);
             graphics.SetAtmosphere(BuildAtmosphereUniforms(aspect));
-            SubmitWorldBgfx(graphics, captureView, writeSelectionStencil: false);
+            if (universal)
+            {
+                // The Universal renderer's direct path (graded per pixel) into the capture target.
+                _universal!.Bgfx!.RenderDirect(captureView, global::Wisko.Engine.Rendering.Universal.ViewSetup.FromCamera(_camera, aspect, _fbWidth, _fbHeight), writeSelection: false);
+            }
+            else
+            {
+                SubmitWorldBgfx(graphics, captureView, writeSelectionStencil: false);
+            }
         }, out var pixels);
+        if (universal)
+        {
+            EndUniversalFrame();
+        }
 
         if (!captured)
         {
@@ -186,8 +243,12 @@ public sealed partial class Renderer
         _worldExplorer.Dispose();
         _colorPanel.Dispose();
         _toast.Dispose();
+        _statistics.Dispose();
+        _audioPanel.Dispose();
+        _spritePanel.Dispose();
         _boxSelectionRenderer.Dispose();
         ColoredMesh.GpuBackend = null;
+        ShutdownUniversalBgfx();
         _bgfx?.Dispose();
         _bgfx = null;
         _bgfxUi?.Dispose(); // glyph atlas + UI programs last (labels and UI reference the atlas)

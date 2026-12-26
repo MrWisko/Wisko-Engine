@@ -86,6 +86,7 @@ own. The Materials tab (Environment & Graphics > Material) edits them; Lua edits
 | Glow | colour, strength 0-100 | Light the surface gives off (not light cast on others: use a Light for that). Above 1 it blooms when bloom is on. |
 | Textures | colour, normal, metal/rough, occlusion, glow | See [Textures](#textures). |
 | Tiling | X, Y | Mesh mapping: repeats over the mesh's own UVs. Studs mapping (primitives): projected from the part's faces in studs, one repeat per 4 studs at tiling 1 (2: every 2 studs), so a texture keeps its size when the part is resized. |
+| Offset | X, Y | Shifts the texture by a fraction of one repeat (-1 to 1 in the editor; Lua accepts -10000 to 10000), after tiling. Animate it from Lua to scroll a texture (water, conveyors, screens). Whole repeats look the same as 0. Metal: pending, see Known limitations. |
 | Toon bands, Outline | 2-8; colour, width | The outline is a drawn rim around the object (an inverted hull), separate from the editor's selection outline. |
 | Flat shading, double sided, cast / receive shadows | on / off | |
 
@@ -98,6 +99,31 @@ wrap modes (repeat, clamp, mirrored repeat). OBJ and FBX colours are treated as 
 estimated from shininess where they have no roughness. Editing a model material makes it that instance's own (it starts
 from the imported look, its textures kept); **Back to Imported** returns to the file's. The instance's colour still
 tints it.
+
+### Shared materials (Wisko 1.0.0)
+
+A **shared material** is a material saved as a project file, `Assets/Materials/<name>.material.json`. Any number of
+primitives and model material slots can use it.
+
+**In the editor (Materials tab, "Shared material"):**
+- **Save as Shared Material** turns the selection's material into one. It is named after the object, for example
+  `Brick Wall`, or `Brick Wall 2` when that name is taken.
+- **Shared** chooses one for the selected objects (a model: its shown slot). **None** unlinks; the object keeps the
+  values as its own.
+- **Editing a linked object changes the shared material**, and every object using it follows at once. One undo step
+  covers them all.
+
+**Saving:**
+- Shared materials are written by **Save Project**; Don't Save leaves the files as they were.
+- An object keeps its link (`"MaterialLinks"` in Scene.json) and a copy of the values. A project still opens, and looks
+  the same, where the file is missing or in a Wisko version without shared materials.
+- When the project opens, linked objects take the file's current values.
+
+**From Lua (Play):**
+- `Materials.Names()` lists the shared materials.
+- `Materials.Get(name)` reads one: its `Name`, `Path` and the Material keys.
+- `object:SetSharedMaterial(name, slot?)` gives an object one until Stop; `object:GetSharedMaterial(slot?)` reads it.
+- Scripts never change the files.
 
 ## Textures
 
@@ -156,10 +182,36 @@ uses three more settings, in Environment & Graphics > Lighting and in Lua:
 - **Ground Color**: the light bouncing up from the ground in Sky mode.
 - **Reflections** (0-2): how strongly smooth and metal surfaces reflect the sky.
 
-Reflections are of the **sky only** (a cube map captured from the Atmosphere's sky, blurred for rough surfaces): metals
-and glossy surfaces reflect the sky and horizon, not other objects (no ray tracing, no screen-space reflections, no
-reflection probes). On rough non-metal surfaces the sky reflection is kept in proportion to the ambient light, so
-coloured parts keep their colour in shade.
+Outside reflection probes, reflections are of the **sky only**. They come from a cube map captured from the
+Atmosphere's sky, blurred for rough surfaces. On rough non-metal surfaces the sky reflection is kept in proportion to
+the ambient light, so coloured parts keep their colour in shade.
+
+### Reflection probes (Wisko 1.0.0)
+
+A reflection probe lets shiny surfaces reflect what is around them (walls, cars, a showroom), not only the sky.
+
+- **Make one.** Select an object whose box covers the area, usually an invisible, non-colliding box around a room, a
+  street or a showroom. Then choose **ToolBench ▸ Reflection Probe**; the same item removes it. It is one undo step.
+- **How it works.**
+  - The scene is captured from the box's centre into a cube map, blurred for rough surfaces like the sky.
+  - Surfaces whose centre is inside the box reflect it.
+  - The reflection is projected onto the box, so nearby objects appear where they are.
+- **Realtime** probes refresh one side of the cube each frame, to follow moving things. Others are captured once, and
+  again when moved or changed.
+- **Limits.**
+  - At most 8 probes are used (the nearest).
+  - Resolution is 64, 128 or 256 pixels per side.
+  - Overlapping probes do not blend: the smallest box wins.
+  - OpenGL only for now; on Metal, surfaces reflect the sky.
+
+```lua
+local room = Scene.Find("Showroom Area")
+local probe = room:AddReflectionProbe({ Resolution = 128, Realtime = false, Intensity = 1 })
+probe.Intensity = 1.5       -- 0..2
+room:RemoveReflectionProbe()
+```
+
+Saved in Scene.json as `"ReflectionProbe"`.
 
 Fog and haze apply to every surface, the sky and particles, as in Classic. The day and night cycle
 (`Wisko.DayNight`) and the weather of `Wisko.Weather` drive the Atmosphere, so they light the Universal renderer too.
@@ -208,9 +260,10 @@ Light**. The panel, over the left of the 3D View, has five tabs; each setting is
 |---|---|
 | **Atmosphere** | Atmosphere on / off; sky (Sky Color, Horizon, Sky Intensity); sun (Sun Color, Intensity, Height, Direction, Disc); ambient light (Ambient Color, Ambient Intensity); fog (on / off, colour, density, start, end); haze; Reset to Default (every Atmosphere value, in every tab). The day and night cycle and the weather are Lua (`Wisko.DayNight`, `Wisko.Weather`): they move the sun and change fog in Play. |
 | **Lighting** | Environment light (Sky Ambient, Ground Color, Reflections); shadows (on / off, distance, bias, normal bias, point light shadows). |
-| **Rendering** | Renderer (Classic / Universal), quality (and the Custom values), anti-aliasing, your 3D View preference, Reset to Defaults (rendering, shadows and post-processing). |
+| **Rendering** | Renderer (Classic / Universal), quality (and the Custom values), anti-aliasing, your 3D View preference and how Immersive Play goes fullscreen on this computer (see [editor.md](editor.md#play)), Reset to Defaults (rendering, shadows and post-processing). |
 | **Post-Processing** | Exposure, tone mapping; colour (temperature, tint, saturation, contrast); bloom, ambient occlusion, vignette. |
-| **Materials** | The selected object's surface (preset, shading, colour, metallic, roughness, transparency, glow, textures with Browse and Clear, tiling, toon bands, outline, flat shading, double-sided, shadows; a model's materials one at a time, with Back to Imported) and its **Light** (add a point, spot or directional light; type, colour, intensity, range, cone, shadows; remove). With several primitives selected, an edit applies to all of them. |
+| **Materials** | The selected object's surface (shared material; preset, shading, colour, metallic, roughness, transparency, glow, textures with Browse and Clear, tiling, toon bands, outline, flat shading, double-sided, shadows; a model's materials one at a time, with Back to Imported) and its **Light** (add a point, spot or directional light; type, colour, intensity, range, cone, shadows; remove). With several primitives selected, an edit applies to all of them. |
+| **Particles** | The selected objects' particle effect (ToolBench ▸ Particles; see [world-2d-and-particles.md](world-2d-and-particles.md)). |
 
 The Atmosphere's values (Atmosphere, environment light, exposure, saturation, contrast) are saved in `Atmosphere.json`
 and drawn by both renderers; the others are `Graphics.json` and only the Universal renderer draws them (Classic greys
@@ -240,6 +293,17 @@ m.Outline = true
 m:ApplyPreset("Metal")           -- the editor's presets
 m:Reset()                        -- back to the default (a model: its imported materials)
 print(m.Preset)                  -- "Metal", or "Custom"
+m.UvOffsetX = Time.Now * 0.1     -- scroll the texture (offset in repeats, after tiling)
+
+-- Material slots: a model has one per material (a primitive has 1). object.Material changes every slot;
+-- object:GetMaterial(slot) changes one, by number (from 1) or by the material's name.
+print(car.MaterialCount)                 -- e.g. 4
+for i, name in ipairs(car:GetMaterialNames()) do print(i, name) end
+local paint = car:GetMaterial("Paint")   -- or car:GetMaterial(2)
+paint.Tint = "#C0102A"
+paint.Metallic = 0.8
+print(paint.Slot)                        -- 2 (object.Material.Slot is nil)
+paint:Reset()                            -- only this slot goes back to its imported material
 
 -- Lights: object.Light is nil until the object has one
 local light = self:AddLight("Spot")  -- "Point" (default), "Spot", "Directional"
@@ -281,6 +345,7 @@ Atmosphere.ReflectionIntensity = 1
 | `Light.Type`, `Enabled`, `Color`, `Intensity`, `Range`, `Angle`, `InnerAngle`, `CastShadows` | as above |
 | `Graphics.Renderer` (read-only), `Quality`, `ToneMapping`, `Bloom`, `BloomThreshold`, `BloomIntensity`, `BloomRadius`, `Vignette`, `VignetteIntensity`, `AmbientOcclusion`, `AmbientOcclusionIntensity`, `Temperature`, `Tint`, `Shadows`, `ShadowDistance` | |
 | `Atmosphere.AmbientMode`, `GroundColor`, `ReflectionIntensity` | |
+| `Graphics.Stats` (read-only) | a new table with the latest frame's [render statistics](#render-statistics) each read |
 
 ## What is saved
 
@@ -304,9 +369,61 @@ Atmosphere.ReflectionIntensity = 1
 On macOS the Universal renderer's settings stay editable and are saved unchanged, so a project made or edited on a Mac
 keeps its look on Windows. The Environment & Graphics panel draws them muted, with a note that this Mac draws the
 Classic renderer; opening a project set to Universal shows a short notice once per session; and the New World screen
-notes that its pictures show the Universal renderer. Wisko 0.1.0 on macOS is Metal + Classic.
+notes that its pictures show the Universal renderer. Wisko on macOS is Metal + Classic.
 
 ## Performance
+
+### Render statistics
+
+Press **F3** in the editor (or choose **Project ▸ Render Statistics (F3)**) to show the statistics overlay over the 3D
+View; F3 again hides it. It works while editing and in Play (the game still receives the key). It shows the latest
+frame and, for the frame time, a 60-frame average:
+
+| Row | Meaning |
+|---|---|
+| Renderer | `Universal · OpenGL`, `Universal · Metal` or `Classic · …` (Classic is drawn in amber: it measures less) |
+| Frame CPU | update (scripts, physics, editor) plus rendering, before presenting; amber above 16.7 ms |
+| GPU (3D view) | the 3D view's GPU time from OpenGL timer queries, read a few frames late (never waits for the GPU) |
+| Draw calls | every draw: surfaces and sky, shadow maps and the depth prepass, post-processing passes |
+| Objects | drawn in the main view, of those gathered; how many frustum culling left out |
+| Triangles | drawn in the main view (shadow maps not included) |
+| Lights / shadow maps | lights in the frame; shadow maps redrawn this frame (cached spot and point maps are not) |
+| Material / program changes, texture binds | state changes between the surface draws (what batching reduces) |
+| GPU memory | render targets, shadow maps and the renderer's own textures; material textures and meshes alive |
+| Managed memory | the process's managed (GC) heap |
+
+A value the renderer cannot measure reads **n/a**, never 0: the Classic renderer does not count its draws, and the
+Metal (bgfx) backend has no GPU timer or state-change counters yet. Scripts read the same numbers through
+`Graphics.Stats` (a new table each time; `nil` where the overlay shows n/a; `Available` is false before the first
+frame and in a headless session):
+
+```lua
+local s = Graphics.Stats
+if s.Available then
+  print(s.Renderer, s.DrawCalls, s.ObjectsDrawn, s.ObjectsCulled, s.Triangles, s.FrameCpuMs, s.GpuMs, s.AverageFrameCpuMs)
+end
+```
+
+### What makes a scene cheap (Wisko 1.0.0)
+
+The Universal renderer on OpenGL draws repeated things together. Nothing needs to be set up, and the image is the
+same either way.
+
+- **Copies of one shape or model share draws.** Parts of one shape and one material, at any position, size and
+  rotation, are drawn together:
+  - up to 128 per draw;
+  - in the shadow maps, a whole model at a time.
+  A city of 10,000 blocks in 30 shape and colour combinations draws in about 220 draws, not 25,000.
+- **Fewer different materials help.** Objects are sorted by material, so equal materials cost one state change for all
+  of them. Each distinct material still costs a little, so reuse colours and materials where you can.
+- **A model with many materials casts its shadow in one draw** when it is not animated.
+- **Objects smaller than a pixel on screen are skipped.**
+- **The Render Statistics overlay shows what each frame cost.** The Lua `Graphics.Stats` table shows the same.
+
+What still costs per object: every Part is looked at each frame, about 1 µs each on a desktop CPU. Tens of thousands
+of Parts are possible, but baking static decoration into models is still the cheapest.
+
+### Benchmarks
 
 Measured on the development machine (Intel Core i5-12400F, NVIDIA GeForce RTX 3060, driver 610.74, 16 GB (15.7 GB usable), Windows 11
 Home 10.0.26300, .NET 8.0.28, Release build, 1280 x 720), with the benchmark described under [Testing](#testing). Frame
@@ -373,6 +490,11 @@ one run each.
 - Directional Part lights cast no shadows.
 - Point-light shadows are limited to 2 (Ultra) for cost.
 - Ambient occlusion is screen-space: it cannot see what is off screen or hidden behind other objects.
+- Texture offset (Wisko 1.0.0) is drawn on OpenGL. On Metal (`--universal-metal=on`) the value is sent but the shipped
+  Metal shaders ignore it until `docs/wisko-1.0.0/metal-pending/M7-uv-offset.md` is compiled on a Mac.
+- Materials are per object: each object's material (or a model's material slot) is its own instance of its source (the
+  default, a preset or the imported material). There is no shared material asset yet whose edits reach many objects
+  at once; a script can apply the same values to many objects.
 
 ## Testing
 

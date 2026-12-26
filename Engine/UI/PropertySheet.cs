@@ -24,7 +24,11 @@ internal enum SheetRowKind
     Texture,
 
     /// <summary>One or more buttons side by side (<see cref="SheetRow.Options"/> are their labels).</summary>
-    Buttons
+    Buttons,
+
+    /// <summary>A line of text shown in a field; clicked, the owner asks for a new value (<see cref="SheetHitPart.Edit"/>).
+    /// <see cref="SheetRow.Placeholder"/> shows, muted, while it is empty.</summary>
+    Text
 }
 
 /// <summary>
@@ -50,6 +54,9 @@ internal sealed record SheetRow(SheetRowKind Kind, string Key, string Label)
 
     /// <summary>Drawn muted but still editable (an Atmosphere value while the Atmosphere is off: it is kept for later).</summary>
     public bool Muted { get; init; }
+
+    /// <summary>A <see cref="SheetRowKind.Text"/> row's hint while its value is empty.</summary>
+    public string Placeholder { get; init; } = string.Empty;
 }
 
 /// <summary>Which part of a row a click hit.</summary>
@@ -67,7 +74,10 @@ internal enum SheetHitPart
     Close,
 
     /// <summary>A tab under the title (<see cref="SheetHit.Index"/> is the tab).</summary>
-    Tab
+    Tab,
+
+    /// <summary>A <see cref="SheetRowKind.Text"/> row's field.</summary>
+    Edit
 }
 
 /// <summary>A click on the sheet: the row, the part, a slider position (0-1) or an option / button index.</summary>
@@ -112,6 +122,8 @@ internal sealed class PropertySheet : IDisposable
     private static readonly Vector3 ButtonFill = new(0.22f, 0.24f, 0.28f);
     private static readonly Vector3 ButtonHover = new(0.28f, 0.30f, 0.35f);
     private static readonly Vector3 SegmentOn = new(0.20f, 0.42f, 0.78f);
+    private static readonly Vector3 FieldFill = new(0.08f, 0.085f, 0.10f);
+    private static readonly Vector3 FieldBorder = new(0.55f, 0.75f, 1.0f);
 
     private IUiRenderer _ui = null!;
     private float _scroll;
@@ -272,6 +284,8 @@ internal sealed class PropertySheet : IDisposable
                     }
 
                     return x >= track.X ? new SheetHit(row, SheetHitPart.Browse) : null;
+                case SheetRowKind.Text:
+                    return x >= track.X ? new SheetHit(row, SheetHitPart.Edit) : null;
                 case SheetRowKind.Buttons:
                     for (var i = 0; i < row.Options.Count; i++)
                     {
@@ -341,6 +355,37 @@ internal sealed class PropertySheet : IDisposable
     }
 
     public void Dispose() => _ui.Dispose();
+
+    /// <summary>
+    /// <paramref name="text"/> broken into lines that fit a <see cref="SheetRowKind.Note"/> row of a panel
+    /// <paramref name="panelWidth"/> wide (a note is one line; long messages become several notes).
+    /// </summary>
+    internal IReadOnlyList<string> WrapNote(string text, float panelWidth)
+    {
+        var width = MathF.Max(40f, panelWidth - 6f - Padding * 2f);
+        var lines = new List<string>();
+        foreach (var paragraph in text.Split('\n'))
+        {
+            var line = string.Empty;
+            foreach (var word in paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var candidate = line.Length == 0 ? word : line + " " + word;
+                if (line.Length > 0 && _ui.MeasureWidth(candidate, TextScale) > width)
+                {
+                    lines.Add(line);
+                    line = "  " + word;
+                }
+                else
+                {
+                    line = candidate;
+                }
+            }
+
+            lines.Add(line);
+        }
+
+        return lines;
+    }
 
     // dim: drawn muted; interactive: clickable (a muted row can still be, e.g. an Atmosphere value while it is off).
     private void DrawRow(SheetRow row, UiBox box, AtmosphereHsv hsv, string? expandedColor, bool dim, bool interactive, bool hovered, float mouseX, float mouseY)
@@ -413,6 +458,17 @@ internal sealed class PropertySheet : IDisposable
             case SheetRowKind.Choice:
                 DrawChoice(row, ChoiceBox(box), dim, interactive, mouseX, mouseY);
                 break;
+
+            case SheetRowKind.Text:
+            {
+                var field = new UiBox(track.X, box.Y + 3f, MathF.Max(24f, box.X + box.Width - Padding - track.X), box.Height - 6f);
+                var over = interactive && field.Contains(mouseX, mouseY);
+                _ui.DrawRect(field.X, field.Y, field.Width, field.Height, over ? FieldBorder : Border);
+                _ui.DrawRect(field.X + 1f, field.Y + 1f, field.Width - 2f, field.Height - 2f, FieldFill);
+                var shown = row.Value.Length > 0 ? row.Value : row.Placeholder;
+                _ui.DrawString(field.X + 6f, textY, UiText.Fit(_ui, shown, field.Width - 12f, TextScale), row.Value.Length > 0 ? textColor : Muted, TextScale);
+                break;
+            }
 
             case SheetRowKind.Texture:
             {

@@ -203,5 +203,4 @@ Home, check that:
 ## When it passes
 
 Update the testing table in [macos.md](macos.md#testing-on-macos), and record the Mac, the macOS version, the commit and
-the date. Then remove the preview label from README.md, CHANGELOG.md and macos.md. Until the app is signed and notarized, a downloaded copy keeps needing "Open Anyway" in Privacy & Security
-(see [distribution-and-signing.md](distribution-and-signing.md)).
+the date. Then remove the preview label from README.md, CHANGELOG.md and macos.md. Until the app is signed and notarized, a downloaded copy keeps needing "Open Anyway" in Privacy & Security.

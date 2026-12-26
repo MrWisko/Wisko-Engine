@@ -35,6 +35,20 @@ public sealed class LuaScriptRuntimeOptions
     /// <summary>Benchmarks only: false runs without the memory accounting at all (nothing counted or limited).</summary>
     internal bool MemoryAccounting { get; init; } = true;
 
+    /// <summary>Benchmarks only: the Lua collector's mode (null: Lua's default, incremental).</summary>
+    internal LuaGC? CollectorMode { get; init; }
+
+    /// <summary>
+    /// The worst-case work up to which a script's pattern matching (string.find, match, gmatch, gsub) runs in Lua's own
+    /// C matcher; above it, the counted port (<see cref="LuaPatternMatcher"/>) runs it. Tests: a negative limit sends
+    /// every call to the port (except plain searches); an infinite one leaves scripts Lua's own string
+    /// functions and table.insert, table.remove and table.move (which otherwise copy in Lua, counted).
+    /// </summary>
+    internal double PatternWorkLimit { get; init; } = 1e6;
+
+    /// <summary>Tests only: the generated API to bind (null: the engine's, <see cref="Api.LuaApiModel.Current"/>).</summary>
+    internal Api.LuaApiModel? ApiModel { get; init; }
+
     /// <summary>Longest single print() message, in bytes; longer output is cut and marked as truncated.</summary>
     public int MaxPrintLength { get; init; } = 4096;
 
@@ -50,6 +64,17 @@ public sealed class LuaScriptRuntimeOptions
     /// </summary>
     public string? ModuleRoot { get; init; }
 
+    /// <summary>The project folder (Canvas:DrawImage reads project images from it; null: no project images).</summary>
+    public string? ProjectRoot { get; init; }
+
+    /// <summary>
+    /// The editor's particle effect assets by path (unsaved edits included); null or a miss: the saved file is read.
+    /// </summary>
+    public Func<string, Gameplay.ParticleEffect?>? ResolveEffect { get; init; }
+
+    /// <summary>The project's shared materials (path, then the material; unsaved edits included). Null: read from disk.</summary>
+    public Func<IReadOnlyList<(string Path, Graphics.SurfaceMaterial Material)>>? SharedMaterials { get; init; }
+
     /// <summary>The Play camera scripts reach through Camera (null: Camera is not available).</summary>
     public IScriptCameraHost? Camera { get; init; }
 
@@ -58,6 +83,12 @@ public sealed class LuaScriptRuntimeOptions
 
     /// <summary>The Play session's rendering settings scripts reach through Graphics (null: not available).</summary>
     public IScriptGraphicsHost? Graphics { get; init; }
+
+    /// <summary>What scripts' Game global talks to; null: a host without one (Game reads empty, Quit only logs).</summary>
+    public IScriptGameHost? Game { get; init; }
+
+    /// <summary>The Play session's sound scripts reach through Audio and object.Sound (null: silent, "not available").</summary>
+    public global::Wisko.Engine.Audio.AudioSession? Audio { get; init; }
 
     /// <summary>What Time.fixedDeltaTime reads: the physics step in seconds.</summary>
     public double FixedDeltaTime { get; init; } = 1d / 60d;
@@ -258,6 +289,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
     private readonly LuaFunction _hostEvents;
     private readonly LuaFunction _hostView;
     private readonly LuaFunction _hostGameplay;
+    private readonly LuaFunction _hostPattern;
     private readonly LuaHookFunction _instructionHook;
     private readonly LuaMemoryLimit _memory;
 
@@ -309,7 +341,9 @@ public sealed partial class LuaScriptRuntime : IDisposable
         _hostEvents = Guarded(HostEvents);
         _hostView = Guarded(HostView);
         _hostGameplay = Guarded(HostGameplay);
+        _hostPattern = Guarded(HostPattern);
         _gui = new GuiScriptBridge(_options.Gui);
+        CreateApi();
 
         _lua = new NLua.Lua(openLibs: true);
         _main = _lua.State;
@@ -342,7 +376,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
         var runnerReference = _main.Ref(LuaRegistry.Index);
         _runner.SetHook(_instructionHook, LuaHookMask.Count, HookInterval);
 
-        if (_main.LoadBuffer(Encoding.UTF8.GetBytes(LuaSandbox.Prelude), "=wisko.sandbox", "t") != LuaStatus.OK)
+        if (_main.LoadBuffer(LuaSandbox.Prelude, "=wisko.sandbox", "t") != LuaStatus.OK)
         {
             throw new InvalidOperationException($"Lua sandbox setup failed to compile: {_main.ToString(-1, false)}");
         }
@@ -369,9 +403,22 @@ public sealed partial class LuaScriptRuntime : IDisposable
             throw new InvalidOperationException($"Lua gameplay setup failed to compile: {_main.ToString(-1, false)}");
         }
 
-        if (_main.PCall(16, 5, 0) != LuaStatus.OK)
+        // The generated API (a third trusted chunk, with the binder's description of what it bound).
+        PushApiPreludeArguments();
+        _main.PushCFunction(_hostPattern);
+        _main.PushNumber(_options.PatternWorkLimit);
+
+        if (_main.PCall(22, 6, 0) != LuaStatus.OK)
         {
             throw new InvalidOperationException($"Lua sandbox setup failed: {_main.ToString(-1, false)}");
+        }
+
+        _api.ReadExports(_main);
+        _main.Pop(1);
+
+        if (_options.CollectorMode is { } mode)
+        {
+            _main.GarbageCollector(mode, 0, 0);
         }
 
         _stopThreadReference = _main.Ref(LuaRegistry.Index);
@@ -475,6 +522,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
     public void SetInput(ScriptInputState input)
     {
         ThrowIfUnusable();
+        _apiInput = input;
         var top = _main.GetTop();
         _main.RawGetInteger(LuaRegistry.Index, _inputValuesReference);
         SetNumber("mouseX", input.MouseX);
@@ -554,6 +602,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
         _dueTimers.Clear();
         _deferredUnrefs.Clear();
         _owned.Clear();
+        _apiContext.Dispose();
         _instances.Clear();
         _bindings.Clear();
         _objects.Clear();
@@ -1813,15 +1862,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
                     break;
             }
 
-            if (error is null)
-            {
-                lua.PushBoolean(true);
-                return 1;
-            }
-
-            lua.PushBoolean(false);
-            lua.PushString(error);
-            return 2;
+            return PushResult(lua, error);
         }
         catch (Exception ex)
         {
@@ -1851,6 +1892,8 @@ public sealed partial class LuaScriptRuntime : IDisposable
             var request = lua.ToString(1, false);
             switch (request)
             {
+                case "shmnames" or "shmget":
+                    return HostSharedMaterialsGlobal(lua, request);
                 case "find":
                     return PushObjectId(lua, lua.Type(2) == LuaType.String ? FindSceneObjects(lua.ToString(2, false) ?? string.Empty).FirstOrDefault() : 0);
                 case "findall":
@@ -1974,6 +2017,100 @@ public sealed partial class LuaScriptRuntime : IDisposable
                 case "set":
                     error = ScriptObjectAccess.Set(target!, key, ValueAt(lua, 4));
                     break;
+                case "probehas" or "probeget" or "probeset" or "probeadd" or "proberemove":
+                    if (target is not IScriptGraphicsTarget probeTarget)
+                    {
+                        error = "only scene parts and models can be reflection probes";
+                        break;
+                    }
+
+                    return HostProbe(lua, request, probeTarget.Part, key);
+                case "decadd" or "decclear" or "deccount":
+                    if (target is not IScriptGraphicsTarget decalTarget)
+                    {
+                        error = "only scene parts and models take decals";
+                        break;
+                    }
+
+                    return HostDecal(lua, request, decalTarget.Part);
+                case "shmof" or "shmset":
+                    if (target is not IScriptGraphicsTarget sharedTarget)
+                    {
+                        error = "only scene parts and models have materials";
+                        break;
+                    }
+
+                    return HostSharedMaterialOf(lua, request, sharedTarget.Part, key);
+                case "ptladd" or "ptlget" or "ptlremove":
+                    if (target is not IScriptGraphicsTarget particleTarget)
+                    {
+                        error = "only scene parts and models have particles";
+                        break;
+                    }
+
+                    return HostPartParticles(lua, request, particleTarget.Part);
+                case "cnvadd" or "cnvhas" or "cnv":
+                    if (target is not IScriptGraphicsTarget canvasTarget)
+                    {
+                        error = "only scene parts and models can be canvases";
+                        break;
+                    }
+
+                    return HostCanvas(lua, request, canvasTarget.Part, key);
+                case "sprhas" or "sprget" or "sprset" or "spradd" or "sprremove":
+                    if (target is not IScriptGraphicsTarget spriteTarget)
+                    {
+                        error = "only scene parts and models can be sprites";
+                        break;
+                    }
+
+                    return HostSprite(lua, request, spriteTarget.Part, key);
+                case "sndhas" or "sndget" or "sndset" or "sndplay" or "sndstop" or "sndpause" or "sndresume" or "sndadd" or "sndremove":
+                    if (target is not IScriptGraphicsTarget soundTarget)
+                    {
+                        error = "only scene parts and models have a sound";
+                        break;
+                    }
+
+                    return HostPartSound(lua, request, soundTarget.Part, key);
+                case "matslot" or "matcount" or "matnames":
+                    // Material slots: matslot (slot at 4: number or name) -> true, 1-based index; matcount -> true, count;
+                    // matnames -> true, { names }.
+                    if (target is not IScriptGraphicsTarget slots)
+                    {
+                        error = "only scene parts and models have materials";
+                        break;
+                    }
+
+                    if (request == "matcount")
+                    {
+                        lua.PushBoolean(true);
+                        lua.PushInteger(ScriptGraphics.SlotCount(slots.Part));
+                        return 2;
+                    }
+
+                    if (request == "matnames")
+                    {
+                        var slotNames = ScriptGraphics.SlotNames(slots.Part);
+                        lua.PushBoolean(true);
+                        lua.CreateTable(slotNames.Count, 0);
+                        for (var i = 0; i < slotNames.Count; i++)
+                        {
+                            lua.PushString(slotNames[i]);
+                            lua.RawSetInteger(-2, i + 1);
+                        }
+
+                        return 2;
+                    }
+
+                    if (ScriptGraphics.ResolveSlot(slots.Part, ValueAt(lua, 4), out error) is { } resolved)
+                    {
+                        lua.PushBoolean(true);
+                        lua.PushInteger(resolved + 1);
+                        return 2;
+                    }
+
+                    break;
                 case "matget" or "lightget":
                     // A Material or Light member (key); a light-less object's Light members are refused.
                     if (target is not IScriptGraphicsTarget graphicsGet)
@@ -1983,7 +2120,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
                     }
 
                     var graphicsValue = request == "matget"
-                        ? ScriptGraphics.GetMaterial(graphicsGet.Part, key, out error)
+                        ? ScriptGraphics.GetMaterial(graphicsGet.Part, key, SlotArgument(lua, 4, graphicsGet.Part), out error)
                         : ScriptGraphics.GetLight(graphicsGet.Part, key, out error);
                     if (error is null)
                     {
@@ -2004,16 +2141,16 @@ public sealed partial class LuaScriptRuntime : IDisposable
                     switch (request)
                     {
                         case "matset":
-                            error = ScriptGraphics.SetMaterial(part, key, ValueAt(lua, 4));
+                            error = ScriptGraphics.SetMaterial(part, key, ValueAt(lua, 4), SlotArgument(lua, 5, part));
                             break;
                         case "lightset":
                             error = ScriptGraphics.SetLight(part, key, ValueAt(lua, 4));
                             break;
                         case "matpreset":
-                            error = ScriptGraphics.ApplyPreset(part, key);
+                            error = ScriptGraphics.ApplyPreset(part, key, SlotArgument(lua, 4, part));
                             break;
                         case "matreset":
-                            ScriptGraphics.ResetMaterial(part);
+                            ScriptGraphics.ResetMaterial(part, SlotArgument(lua, 4, part));
                             error = null;
                             break;
                         case "lighthas":
@@ -2326,15 +2463,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
                     break;
             }
 
-            if (error is null)
-            {
-                lua.PushBoolean(true);
-                return 1;
-            }
-
-            lua.PushBoolean(false);
-            lua.PushString(error);
-            return 2;
+            return PushResult(lua, error);
         }
         catch (Exception ex)
         {
@@ -2733,7 +2862,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
         var table = lua.AbsIndex(index);
         if (lua.GetField(table, "ids") == LuaType.Table)
         {
-            var count = (int)global::System.Math.Min(lua.RawLen(-1), MaxQueryResults);
+            var count = global::System.Math.Min(lua.RawLen(-1), MaxQueryResults);
             for (var i = 1; i <= count; i++)
             {
                 lua.RawGetInteger(-1, i);
@@ -2768,7 +2897,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
         {
             if (lua.GetField(table, key) == LuaType.Table)
             {
-                var count = (int)global::System.Math.Min(lua.RawLen(-1), ScriptPartData.MaxTags * 4);
+                var count = global::System.Math.Min(lua.RawLen(-1), ScriptPartData.MaxTags * 4);
                 for (var i = 1; i <= count; i++)
                 {
                     if (lua.RawGetInteger(-1, i) == LuaType.String && lua.ToString(-1, false) is { } text)
@@ -2903,6 +3032,71 @@ public sealed partial class LuaScriptRuntime : IDisposable
         }
     }
 
+    // Game's host side: game (key) -> true, value; gameset ("Fullscreen", boolean) -> true; gamequit -> true.
+    // Without a host: an empty Name and Version, IsExported and Fullscreen false, and Quit only logs (the editor's tests and
+    // tools have nothing to quit). Never throws.
+    private int HostGame(LuaState lua, string request, string key)
+    {
+        var host = _options.Game;
+        if (request == "gamequit")
+        {
+            if (host is null)
+            {
+                Emit(new ScriptLogMessage(ScriptLogKind.Warning, "Game", "Game.Quit() was called, but this host has no game to quit"));
+            }
+            else
+            {
+                Console.WriteLine("[Game] A script asked the game to quit (Game.Quit)");
+                host.RequestQuit();
+            }
+
+            lua.PushBoolean(true);
+            return 1;
+        }
+
+        if (request == "gameset")
+        {
+            if (key != "Fullscreen" || lua.Type(3) != LuaType.Boolean)
+            {
+                lua.PushBoolean(false);
+                lua.PushString("Game.Fullscreen must be true or false");
+                return 2;
+            }
+
+            if (host is not null)
+            {
+                host.Fullscreen = lua.ToBoolean(3);
+            }
+
+            lua.PushBoolean(true);
+            return 1;
+        }
+
+        lua.PushBoolean(true);
+        switch (key)
+        {
+            case "Name":
+                lua.PushString(host?.Name ?? string.Empty);
+                break;
+            case "Version":
+                lua.PushString(host?.Version ?? string.Empty);
+                break;
+            case "IsExported":
+                lua.PushBoolean(host?.IsExported ?? false);
+                break;
+            case "Fullscreen":
+                lua.PushBoolean(host?.Fullscreen ?? false);
+                break;
+            default:
+                lua.Pop(1);
+                lua.PushBoolean(false);
+                lua.PushString($"Game.{key} is not a member of Game");
+                return 2;
+        }
+
+        return 2;
+    }
+
     // Camera's and Atmosphere's host side, from the sandbox's wrappers (types and finite numbers checked there). Never
     // throws and never raises a Lua error. Answers false, message when unusable (no Play view). Camera: cam (key) ->
     // true, values (Position: x, y, z; Rotation: pitch, yaw, 0; FieldOfView; Forward / Right / Up: x, y, z;
@@ -2922,7 +3116,42 @@ public sealed partial class LuaScriptRuntime : IDisposable
             var request = lua.ToString(1, false);
             var key = lua.ToString(2, false) ?? string.Empty;
             string? error;
-            if (request is "gfx" or "gfxset")
+            if (request == "decspawn")
+            {
+                return DecalSpawn(lua);
+            }
+
+            if (request is not null && request.StartsWith("aud", StringComparison.Ordinal))
+            {
+                return HostAudio(lua, request, key);
+            }
+
+            if (request is "game" or "gameset" or "gamequit")
+            {
+                return HostGame(lua, request, key);
+            }
+
+            if (request == "gfxstats")
+            {
+                // Graphics.Stats: true, then key/value pairs (a nil value: not measured). Read anywhere: no Play view needed.
+                var values = ScriptGraphics.StatsValues(Wisko.Engine.Graphics.RenderStatistics.Latest);
+                if (!lua.CheckStack(values.Count * 2 + 2))
+                {
+                    error = "Graphics.Stats: out of Lua stack";
+                }
+                else
+                {
+                    lua.PushBoolean(true);
+                    foreach (var (name, value) in values)
+                    {
+                        lua.PushString(name);
+                        PushValue(lua, value);
+                    }
+
+                    return 1 + values.Count * 2;
+                }
+            }
+            else if (request is "gfx" or "gfxset")
             {
                 if (_options.Graphics is not { } graphics)
                 {
@@ -3028,15 +3257,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
                 }
             }
 
-            if (error is null)
-            {
-                lua.PushBoolean(true);
-                return 1;
-            }
-
-            lua.PushBoolean(false);
-            lua.PushString(error);
-            return 2;
+            return PushResult(lua, error);
         }
         catch (Exception ex)
         {
@@ -3046,6 +3267,20 @@ public sealed partial class LuaScriptRuntime : IDisposable
             lua.PushString("the Camera / Atmosphere request failed");
             return 2;
         }
+    }
+
+    // A host request's reply: true, or false and the error.
+    private static int PushResult(LuaState lua, string? error)
+    {
+        if (error is null)
+        {
+            lua.PushBoolean(true);
+            return 1;
+        }
+
+        lua.PushBoolean(false);
+        lua.PushString(error);
+        return 2;
     }
 
     private static int PushVector(LuaState lua, Vector3 value)
@@ -3458,15 +3693,7 @@ public sealed partial class LuaScriptRuntime : IDisposable
             }
         }
 
-        if (error is null)
-        {
-            lua.PushBoolean(true);
-            return 1;
-        }
-
-        lua.PushBoolean(false);
-        lua.PushString(error);
-        return 2;
+        return PushResult(lua, error);
     }
 
     // An attribute holds a boolean, a number (integer or float, as given) or a string; nil removes it.
@@ -3582,14 +3809,16 @@ public sealed partial class LuaScriptRuntime : IDisposable
             GuiButtonEvent.HoverExit => "OnHoverExit",
             _ => "OnClick"
         };
-        if (element is not GuiButton)
-        {
-            return GuiScriptBridge.NoMember(element, method);
-        }
-
         if (_running is not { } owner || lua.Type(functionIndex) != LuaType.Function)
         {
             return $"{method} expects a function";
+        }
+
+        // Any element can have pointer events; one that does not take the pointer by its type
+        // (a Frame, Text, Image) becomes Active, so the events can happen and the game under it is blocked.
+        if (!element.TakesPointer)
+        {
+            element.Active = true;
         }
 
         if (_clickHandlers.Count(handler => ReferenceEquals(handler.Owner, owner)) >= MaxHandlersPerScript)
@@ -3636,6 +3865,19 @@ public sealed partial class LuaScriptRuntime : IDisposable
         lua.PushString(element.Type.ToString());
         lua.PushString(element.Name);
         return 3;
+    }
+
+    // A slot view's slot (a 1-based number the sandbox resolved earlier) as a 0-based index; null when absent. A slot
+    // the model no longer has (it cannot change during Play) falls back to the first.
+    private static int? SlotArgument(LuaState lua, int index, Wisko.Engine.World.Part part)
+    {
+        if (lua.Type(index) != LuaType.Number)
+        {
+            return null;
+        }
+
+        var slot = (int)lua.ToNumber(index) - 1;
+        return slot >= 0 && slot < ScriptGraphics.SlotCount(part) ? slot : 0;
     }
 
     private static void PushValue(LuaState lua, object? value)

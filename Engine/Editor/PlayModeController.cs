@@ -73,6 +73,18 @@ public sealed class PlayModeController : IDisposable
     /// <summary>Where script print output, warnings and failures are published (structured), when set.</summary>
     public OutputLog? Output { get; set; }
 
+    /// <summary>
+    /// Where game saves go instead of the project's Saves folder (the player's own folder). Null: the
+    /// project's Saves folder, as in the editor.
+    /// </summary>
+    public string? SavesFolder { get; set; }
+
+    /// <summary>Scripts' print output also goes to the log (an exported game, which has no Output panel).</summary>
+    public bool EchoOutputToLog { get; set; }
+
+    /// <summary>What the scripts' Game table talks to; null in a host without one.</summary>
+    public global::Wisko.Engine.Scripting.IScriptGameHost? GameHost { get; set; }
+
     /// <summary>The running physics simulation while playing; null in Edit mode.</summary>
     public PhysicsWorld? Physics => _physics;
 
@@ -86,6 +98,9 @@ public sealed class PlayModeController : IDisposable
 
     /// <summary>How the game GUI's text is measured (the renderer's font; UI.MeasureText); null: an estimate.</summary>
     public Func<string, int, GuiTextSize>? GuiTextMeasurer { get; set; }
+
+    /// <summary>How AutoSize measures text blocks (the renderer's font); null: an estimate.</summary>
+    public Func<string, int, GuiFontWeight, float, GuiTextBlock>? GuiBlockMeasurer { get; set; }
 
     /// <summary>Most bytes each Play session's Lua heap may hold (<see cref="EditorScriptPreferences"/>).</summary>
     public long ScriptMemoryLimitBytes { get; set; } = EditorScriptPreferences.DefaultMemoryLimitBytes;
@@ -125,6 +140,25 @@ public sealed class PlayModeController : IDisposable
 
     /// <summary>What scripts' Graphics reads and writes (<see cref="PlayGraphics"/>, starting from <see cref="GraphicsSource"/>).</summary>
     public IScriptGraphicsHost GraphicsHost { get; }
+
+    /// <summary>The editor's particle effect assets, for AddParticles in Play (null: read the saved files).</summary>
+    public Func<string, Gameplay.ParticleEffect?>? EffectResolver { get; set; }
+
+    /// <summary>The editor's shared materials, for Materials in Play (null: read the saved files).</summary>
+    public Func<IReadOnlyList<(string Path, Graphics.SurfaceMaterial Material)>>? SharedMaterialSource { get; set; }
+
+    /// <summary>
+    /// The application's sound; null: Play is silent and Audio answers "not available". Each Play session
+    /// gets its own <see cref="Audio.AudioSession"/>.
+    /// </summary>
+    public Audio.AudioEngine? AudioEngine { get; set; }
+
+    private Audio.AudioEngine? _silentAudio;
+
+    /// <summary>This Play session's sound (null when not playing or without an audio engine).</summary>
+    public Audio.AudioSession? Audio { get; private set; }
+
+    private Workspace? _playWorkspace;
 
     /// <summary>
     /// Enters Play: snapshots the scene and selection, builds the physics world (the environment, then every Part it
@@ -187,6 +221,7 @@ public sealed class PlayModeController : IDisposable
         try
         {
             _gui = new GuiRuntime(GuiSource ?? new GuiDocument()) { TextMeasurer = GuiTextMeasurer };
+            _gui.Layout.TextMeasurer = GuiBlockMeasurer;
         }
         catch (Exception ex)
         {
@@ -204,7 +239,12 @@ public sealed class PlayModeController : IDisposable
         _animations.StartPlayOnStart(workspace.Parts);
 
         // The session's gameplay services (game clock, debug lines, particles, cameras; saves in the project's Saves folder).
-        _gameplay = new global::Wisko.Engine.Gameplay.GameplaySession(projectRoot) { FeedsSupported = CameraFeedsSupported };
+        _gameplay = new global::Wisko.Engine.Gameplay.GameplaySession(projectRoot, SavesFolder) { FeedsSupported = CameraFeedsSupported };
+        // A host without sound output (tests, tools, a headless harness) still gets a working, silent mixer, so scripts that
+        // use Audio run the same everywhere.
+        AudioEngine ??= _silentAudio ??= new Audio.AudioEngine(new Audio.NullAudioOutput());
+        Audio = new Audio.AudioSession(AudioEngine, projectRoot);
+        _playWorkspace = workspace;
 
         try
         {
@@ -215,8 +255,9 @@ public sealed class PlayModeController : IDisposable
             _runtime = new SceneScriptRuntime(projectRoot, workspace,
                 new LuaScriptRuntimeOptions
                 {
-                    Log = OnScriptLog, Camera = CameraHost, Atmosphere = AtmosphereHost, Graphics = GraphicsHost, Gameplay = _gameplay,
-                    MemoryLimitBytes = ScriptMemoryLimitBytes, MemoryAccounting = ScriptMemoryAccounting
+                    Log = OnScriptLog, Camera = CameraHost, Atmosphere = AtmosphereHost, Graphics = GraphicsHost, Gameplay = _gameplay, Audio = Audio,
+                    MemoryLimitBytes = ScriptMemoryLimitBytes, MemoryAccounting = ScriptMemoryAccounting,
+                    ResolveEffect = EffectResolver, SharedMaterials = SharedMaterialSource, Game = GameHost
                 },
                 OnScriptOutput, _gui, _physics, _animations);
             _runtime.PartCreated = part => _membershipChanges.Add((part, true));
@@ -261,6 +302,11 @@ public sealed class PlayModeController : IDisposable
                 _runtime.SetInput(_startInput);
             }
 
+            // Parts' sounds marked Play on Start begin with the scripts' Start (a script can stop or change them at once).
+            Audio?.StartEmitters(workspace.Parts, message => Console.WriteLine($"[Audio] {message}"));
+
+            // Parts' particle effects are emitting from the first frame when Play on start is on.
+            _gameplay.StartPartParticles(workspace.Parts, message => Console.WriteLine($"[Particles] {message}"));
             _runtime.Start();
 
             // Start may have placed scripted (kinematic) Parts: their bodies start there, at rest.
@@ -337,6 +383,13 @@ public sealed class PlayModeController : IDisposable
         try
         {
             _runtime.LateUpdate();
+
+            // Parts' sounds follow their Parts (after everything moved them this frame).
+            if (Audio is { } audio && _playWorkspace is { } playWorkspace)
+            {
+                audio.Update(part => playWorkspace.Parts.Contains(part));
+            }
+
             if (frameWatch is not null)
             {
                 // The first Play frame pays for code that runs for the first time (scripts' Update, physics steps).
@@ -421,6 +474,9 @@ public sealed class PlayModeController : IDisposable
         DisposePhysics();
         DisposeGui();
         DisposeAnimations(); // every model shows its rest pose again
+        Audio?.End(); // every sound stops; the buses go back to their defaults
+        Audio = null;
+        _playWorkspace = null;
         var runtime = _runtime;
         _runtime = null;
         try
@@ -434,6 +490,11 @@ public sealed class PlayModeController : IDisposable
 
         DisposeGameplay(); // cameras, particles, debug lines and the clock go; saves stay on disk
         var (membershipChanged, meshChanged) = RestoreSnapshot(workspace);
+        foreach (var part in workspace.Parts)
+        {
+            part.CanvasImage = null; // Canvas2D pictures are drawn in Play only
+        }
+
         PlayAtmosphere = null; // the project's Atmosphere is drawn again
         PlayGraphics = null; // and the project's rendering settings
         var selection = _selectionSnapshot.ToArray();
@@ -468,6 +529,8 @@ public sealed class PlayModeController : IDisposable
         _selectionSnapshot.Clear();
         _membershipChanges.Clear();
         Mode = EditorMode.Edit;
+        _silentAudio?.Dispose(); // last: the session above has let go of it
+        _silentAudio = null;
     }
 
     // The session's gameplay services end: the view gets the gameplay camera back, emitters, cameras and lines are let go.
@@ -535,6 +598,10 @@ public sealed class PlayModeController : IDisposable
             _ => OutputKind.Info
         };
         Output?.Add(new OutputEntry(kind, output.Text, output.Script.AssetPath, output.Line, output.ObjectName));
+        if (EchoOutputToLog)
+        {
+            Console.WriteLine($"[Script] {output.Script.AssetPath}{(output.Line is { } line ? $":{line}" : string.Empty)}: {output.Text}");
+        }
     }
 
     // Every message still goes to the log; warnings are also kept for the editor to show.

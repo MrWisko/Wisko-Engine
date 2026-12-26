@@ -14,7 +14,16 @@ public enum PhysicsColliderShape
     Box,
     Sphere,
     Cylinder,
-    ConvexHull
+    ConvexHull,
+
+    /// <summary>An upright capsule (Part.Collider = Capsule).</summary>
+    Capsule,
+
+    /// <summary>A model's triangles (bodies physics does not move).</summary>
+    Mesh,
+
+    /// <summary>A model's pieces, each a convex hull (or a thin box), joined.</summary>
+    Compound
 }
 
 /// <summary>
@@ -52,7 +61,7 @@ internal readonly record struct PhysicsCollider(PhysicsColliderShape Shape, Type
 /// and Pyramid = convex hulls of their corners. Parts with exactly the same type and Size share one shape; sizes are
 /// never rounded to share more.
 /// </summary>
-internal sealed class PhysicsColliders
+internal sealed partial class PhysicsColliders
 {
     // The drawn cylinder's ring (PartMeshBuilder): the elliptical hull uses the same points, so it matches exactly.
     private const int CylinderSegments = 24;

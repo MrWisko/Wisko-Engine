@@ -1226,8 +1226,42 @@ Path = library("Path", {
 local emitterHandles = setmetatable({}, { __mode = "v" })
 local emitterVectors = { Position = true, Area = true, Velocity = true }
 local emitterNumbers = { Rate = { 0, 100000 }, Lifetime = { 0.01, 60 }, Spread = { 0, 10 }, Gravity = { -100, 100 }, Size = { 0.005, 50 },
-  Length = { 0, 100 }, MaxParticles = { 1, 20000 } }
-local emitterBooleans = { FollowCamera = true, Enabled = true }
+  Length = { 0, 100 }, MaxParticles = { 1, 20000 }, Columns = { 1, 64 }, Rows = { 1, 64 }, Frame = { 0, 4095 }, Spin = { -3600, 3600 },
+  TrailFade = { 0, 1 } }
+local emitterBooleans = { FollowCamera = true, Enabled = true, Additive = true, Lit = true, RandomRotation = true }
+-- Wisko 1.0.0: over-life curves, { { time, value }, ... } with time 0 (born) .. 1 (gone); colours as "#RRGGBB".
+local emitterCurves = { ColorOverLife = "color", AlphaOverLife = "number", SizeOverLife = "number" }
+
+local function checkCurve(value, kind, label, level)
+  if type(value) ~= "table" then
+    error(label .. " must be a list of { time, value } keys (time 0 to 1)", level + 1)
+  end
+  local n = #value
+  if n == 0 or n > 8 then
+    error(label .. " must have 1 to 8 keys", level + 1)
+  end
+  local flat = {}
+  local previous = -1
+  for i = 1, n do
+    local key = value[i]
+    if type(key) ~= "table" or type(key[1]) ~= "number" or key[1] ~= key[1] or key[1] < 0 or key[1] > 1 then
+      error(label .. ": key " .. i .. " must be { time (0 to 1), value }", level + 1)
+    end
+    if key[1] < previous then
+      error(label .. ": the keys must be in time order", level + 1)
+    end
+    previous = key[1]
+    flat[#flat + 1] = key[1]
+    if kind == "color" then
+      local r, g, b = parseColor(key[2], nil, label .. ": key " .. i, level + 1)
+      flat[#flat + 1], flat[#flat + 2], flat[#flat + 3] = r, g, b
+    else
+      checkNumber(key[2], label .. ": key " .. i, level + 1, 0, 100)
+      flat[#flat + 1] = key[2]
+    end
+  end
+  return n, flat
+end
 
 local function emitterHandle(id)
   local handle = emitterHandles[id]
@@ -1300,6 +1334,38 @@ local function emitterHandle(id)
     local r, g, b = parseColor(value, nil, "ParticleEmitter.Color", 2)
     request("pset", id, "Color", r, g, b)
   end
+  getters.Texture = function()
+    return (hostGameplay("pget", id, "Texture"))
+  end
+  setters.Texture = function(value)
+    if value ~= nil and type(value) ~= "string" then
+      error("ParticleEmitter.Texture must be a project image path (\"Assets/Textures/smoke.png\") or nil", 2)
+    end
+    request("pset", id, "Texture", value)
+  end
+  getters.FrameMode = function()
+    return (hostGameplay("pget", id, "FrameMode"))
+  end
+  setters.FrameMode = function(value)
+    if type(value) ~= "string" then
+      error("ParticleEmitter.FrameMode must be \"OverLife\", \"Random\" or \"Fixed\"", 2)
+    end
+    request("pset", id, "FrameMode", value)
+  end
+  for key, kind in next, emitterCurves do
+    getters[key] = function()
+      local result = hostGameplay("pcurveget", id, key)
+      return result or {}
+    end
+    setters[key] = function(value)
+      if value == nil then
+        request("pcurve", id, key, 0)
+        return
+      end
+      local n, flat = checkCurve(value, kind, "ParticleEmitter." .. key, 2)
+      request("pcurve", id, key, n, unpack(flat))
+    end
+  end
   local function check(self, usage)
     if not rawequal(self, handle) then
       error("call it with a colon: emitter:" .. usage, 3)
@@ -1330,7 +1396,9 @@ local function emitterHandle(id)
 end
 
 local emitterOptions = { Position = true, Area = true, Rate = true, Lifetime = true, Velocity = true, Spread = true, Gravity = true,
-  Color = true, Size = true, Length = true, FollowCamera = true, MaxParticles = true, Enabled = true }
+  Color = true, Size = true, Length = true, FollowCamera = true, MaxParticles = true, Enabled = true,
+  Texture = true, Columns = true, Rows = true, Frame = true, FrameMode = true, Additive = true, Lit = true, Spin = true,
+  RandomRotation = true, TrailFade = true, ColorOverLife = true, AlphaOverLife = true, SizeOverLife = true }
 
 local Particles = library("Particles", {
   -- A new emitter; every option is a property of it (see ParticleEmitter). It belongs to this script.
@@ -1346,6 +1414,10 @@ local Particles = library("Particles", {
         checkBoolean(value, "Particles.CreateEmitter: " .. key, 1)
       elseif key == "Color" then
         parseColor(value, nil, "Particles.CreateEmitter: Color", 1)
+      elseif emitterCurves[key] then
+        checkCurve(value, emitterCurves[key], "Particles.CreateEmitter: " .. key, 1)
+      elseif (key == "Texture" or key == "FrameMode") and type(value) ~= "string" then
+        error("Particles.CreateEmitter: " .. key .. " must be a string", 2)
       end
     end
     local id, message = hostGameplay("pnew")
@@ -3044,7 +3116,68 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- Object methods
 
+-- Wisko 1.0.0: what AddParticles takes after the effect (a Part's emitter follows it: no Position or FollowCamera).
+local partEmitterOptions = { Area = true, Rate = true, Lifetime = true, Velocity = true, Spread = true, Gravity = true,
+  Color = true, Size = true, Length = true, MaxParticles = true, Enabled = true,
+  Texture = true, Columns = true, Rows = true, Frame = true, FrameMode = true, Additive = true, Lit = true, Spin = true,
+  RandomRotation = true, TrailFade = true, ColorOverLife = true, AlphaOverLife = true, SizeOverLife = true }
+
+-- object.Particles: the emitter of the object's own particle effect, or nil.
+local function particlesOf(id)
+  local ok, emitterId = hostScene("ptlget", id)
+  if not ok then
+    error(emitterId, 3)
+  end
+  if emitterId == nil then
+    return nil
+  end
+  return emitterHandles[emitterId] or emitterHandle(emitterId)
+end
+
 local function objectMethods(id, object, fail, checkSelf, request)
+  -- Wisko 1.0.0: gives it its own particle effect, emitting now and following it: a preset ("Fire", "Smoke", "Sparks",
+  -- "Rain", "Snow", "Dust", "Magic", "Fountain", "Exhaust"), an effect asset ("Assets/Effects/Fire.particles.json") or
+  -- nothing (the default effect); options are ParticleEmitter settings on top. Returns object.Particles.
+  local function addParticles(self, effect, options)
+    checkSelf(self, "AddParticles(effect?, options?)")
+    if type(effect) == "table" and options == nil then
+      effect, options = nil, effect
+    end
+    if effect ~= nil and type(effect) ~= "string" then
+      error("AddParticles expects a preset name (\"Fire\"), an effect asset (\"Assets/Effects/Fire.particles.json\") or nothing", 2)
+    end
+    options = checkOptions(options, partEmitterOptions, "AddParticles", 1)
+    for key, value in next, options do
+      if emitterVectors[key] then
+        checkVector(value, "AddParticles: " .. key, 1)
+      elseif emitterNumbers[key] then
+        checkNumber(value, "AddParticles: " .. key, 1, emitterNumbers[key][1], emitterNumbers[key][2])
+      elseif emitterBooleans[key] then
+        checkBoolean(value, "AddParticles: " .. key, 1)
+      elseif key == "Color" then
+        parseColor(value, nil, "AddParticles: Color", 1)
+      elseif emitterCurves[key] then
+        checkCurve(value, emitterCurves[key], "AddParticles: " .. key, 1)
+      elseif (key == "Texture" or key == "FrameMode") and type(value) ~= "string" then
+        error("AddParticles: " .. key .. " must be a string", 2)
+      end
+    end
+    local ok, emitterId = hostScene("ptladd", id, effect or "")
+    if not ok then
+      error(emitterId, 2)
+    end
+    local emitter = emitterHandles[emitterId] or emitterHandle(emitterId)
+    for key, value in next, options do
+      emitter[key] = value
+    end
+    return emitter
+  end
+
+  local function removeParticles(self)
+    checkSelf(self, "RemoveParticles()")
+    request("ptlremove", id)
+  end
+
   local function teleport(self, position, rotation, options)
     checkSelf(self, "Teleport(position[, rotation][, options])")
     local x, y, z = vectorParts(position)
@@ -3128,6 +3261,8 @@ local function objectMethods(id, object, fail, checkSelf, request)
     -- script may connect, not only the trigger's own. Runs with the frame's collision callbacks.
     OnTriggerEntered = triggerConnection(true, "OnTriggerEntered"),
     OnTriggerExited = triggerConnection(false, "OnTriggerExited"),
+    AddParticles = addParticles,
+    RemoveParticles = removeParticles,
   }
 end
 
@@ -3591,4 +3726,4 @@ local function extendEnvironment(env, wrap)
   env.Chat = lazyLibrary("Chat", function() return newChat(require) end)
 end
 
-return objectMethods, extendEnvironment
+return objectMethods, extendEnvironment, particlesOf

@@ -17,15 +17,35 @@ layout (std140) uniform BoneBlock
 };
 #endif
 
+#ifdef INSTANCED
+// Wisko 1.0.0 (M6b): copies of one mesh with one material in one draw; each copy's transform comes from this block.
+struct SurfaceInstance
+{
+    mat4 model;
+    vec4 normal0;     // the normal matrix's columns
+    vec4 normal1;
+    vec4 normal2;
+    vec4 objectSize;  // xyz
+};
+
+layout (std140) uniform SurfaceInstanceBlock
+{
+    SurfaceInstance uInstances[128];
+};
+#else
 uniform mat4 uModel;
 uniform mat3 uNormalMatrix;
+#endif
 uniform mat4 uViewProjection;
 
 // UV source: 0 = the mesh's UVs x uUvScale (repeats); 1 = projected from the object's own axes in studs: at tiling 1 one
 // repeat every 4 studs, tiling 2 every 2 studs (uObjectSize: the unit mesh's scale, i.e. the Part's size).
 uniform int uUvMode;
 uniform vec2 uUvScale;
+uniform vec2 uUvOffset;
+#ifndef INSTANCED
 uniform vec3 uObjectSize;
+#endif
 
 out vec3 vWorldPos;
 out vec3 vNormal;
@@ -33,33 +53,19 @@ out vec4 vTangent;
 out vec2 vUv;
 out vec4 vColor;
 
-// Box projection on the dominant axis of the object-space normal: u, v in studs, tangent along +u. Images have their
-// origin at the top-left, so v grows downwards (-Y on the sides).
-void studsMapping(vec3 p, vec3 n, out vec2 uv, out vec4 tangent)
-{
-    vec3 a = abs(n);
-    if (a.y >= a.x && a.y >= a.z)
-    {
-        float s = n.y >= 0.0 ? 1.0 : -1.0;
-        uv = vec2(p.x, s * p.z);
-        tangent = vec4(1.0, 0.0, 0.0, 1.0);
-    }
-    else if (a.x >= a.z)
-    {
-        float s = n.x >= 0.0 ? 1.0 : -1.0;
-        uv = vec2(-s * p.z, -p.y);
-        tangent = vec4(0.0, 0.0, -s, 1.0);
-    }
-    else
-    {
-        float s = n.z >= 0.0 ? 1.0 : -1.0;
-        uv = vec2(s * p.x, -p.y);
-        tangent = vec4(s, 0.0, 0.0, 1.0);
-    }
-}
+#include "shared/studs.glsl"
 
 void main()
 {
+#ifdef INSTANCED
+    mat4 model = uInstances[gl_InstanceID].model;
+    mat3 normalMatrix = mat3(uInstances[gl_InstanceID].normal0.xyz, uInstances[gl_InstanceID].normal1.xyz, uInstances[gl_InstanceID].normal2.xyz);
+    vec3 objectSize = uInstances[gl_InstanceID].objectSize.xyz;
+#else
+    mat4 model = uModel;
+    mat3 normalMatrix = uNormalMatrix;
+    vec3 objectSize = uObjectSize;
+#endif
     vec4 position = vec4(aPosition, 1.0);
     vec3 normal = aNormal;
     vec4 tangent = aTangent;
@@ -77,14 +83,15 @@ void main()
     vec2 uv = aUv * uUvScale;
     if (uUvMode == 1)
     {
-        studsMapping(aPosition * uObjectSize, aNormal, uv, tangent);
+        studsMapping(aPosition * objectSize, aNormal, uv, tangent);
         uv *= uUvScale * 0.25;
     }
+    uv += uUvOffset;
 
-    vec4 world = uModel * position;
+    vec4 world = model * position;
     vWorldPos = world.xyz;
-    vNormal = uNormalMatrix * normal;
-    vTangent = vec4(mat3(uModel) * tangent.xyz, tangent.w);
+    vNormal = normalMatrix * normal;
+    vTangent = vec4(mat3(model) * tangent.xyz, tangent.w);
     vUv = uv;
     vColor = aColor;
     gl_Position = uViewProjection * world;

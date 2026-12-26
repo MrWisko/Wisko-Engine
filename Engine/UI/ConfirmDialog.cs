@@ -10,7 +10,7 @@ namespace Wisko.Engine.UI;
 /// <see cref="DestructiveButton"/> (e.g. Delete) is drawn red.
 /// </summary>
 internal sealed record ConfirmRequest(string Title, string Message, IReadOnlyList<string> Buttons, Action<int> OnChoice, int DefaultButton = 0,
-    int DestructiveButton = -1);
+    int DestructiveButton = -1, float Width = ConfirmDialog.DefaultWidth);
 
 /// <summary>
 /// Wisko's own modal question (e.g. Save / Discard / Cancel): drawn over the editor with the shared UI
@@ -18,7 +18,9 @@ internal sealed record ConfirmRequest(string Title, string Message, IReadOnlyLis
 /// </summary>
 internal sealed class ConfirmDialog : IDisposable
 {
-    private const float BoxWidth = 460f;
+    /// <summary>The usual width of the dialog (a request can ask for a wider one, within the window).</summary>
+    public const float DefaultWidth = 460f;
+
     private const float Padding = 24f;
     private const float ButtonHeight = 34f;
     private const float ButtonGap = 10f;
@@ -45,6 +47,12 @@ internal sealed class ConfirmDialog : IDisposable
     private float _mouseY;
 
     public bool IsOpen => _request is not null;
+
+    /// <summary>The open dialog's title (null when closed).</summary>
+    public string? OpenTitle => _request?.Title;
+
+    /// <summary>The open dialog's text as wrapped for the window (empty until it is first drawn).</summary>
+    public IReadOnlyList<string> OpenLines => _messageLines;
 
     public void Initialize(IUiBackend ui) => _ui = ui.CreateRenderer();
 
@@ -107,7 +115,7 @@ internal sealed class ConfirmDialog : IDisposable
         _ui.BeginBatch(dpiScale);
         if (_messageLines.Count == 0)
         {
-            _messageLines = Wrap(request.Message, BoxWidth - Padding * 2f);
+            _messageLines = Wrap(request.Message, BoxWidth(screenWidth) - Padding * 2f);
         }
 
         var box = BoxRect(screenWidth, screenHeight);
@@ -152,7 +160,8 @@ internal sealed class ConfirmDialog : IDisposable
     {
         var lines = global::System.Math.Max(1, _messageLines.Count == 0 ? 2 : _messageLines.Count);
         var height = Padding * 2f + 34f + lines * 22f + 18f + ButtonHeight;
-        return new UiBox(MathF.Round((screenWidth - BoxWidth) * 0.5f), MathF.Round((screenHeight - height) * 0.5f), BoxWidth, height);
+        var width = BoxWidth(screenWidth);
+        return new UiBox(MathF.Round((screenWidth - width) * 0.5f), MathF.Round((screenHeight - height) * 0.5f), width, height);
     }
 
     private UiBox[] ButtonRects(int screenWidth, int screenHeight, ConfirmRequest request)
@@ -190,13 +199,17 @@ internal sealed class ConfirmDialog : IDisposable
         return title[..length] + "…";
     }
 
+    // The request's width, never wider than the window allows (the usual width at least, as before).
+    private float BoxWidth(int screenWidth) =>
+        MathF.Max(DefaultWidth, MathF.Min(_request?.Width ?? DefaultWidth, screenWidth - 40f));
+
     private List<string> Wrap(string text, float maxWidth)
     {
         var lines = new List<string>();
         foreach (var paragraph in text.Split('\n'))
         {
             var current = string.Empty;
-            foreach (var word in paragraph.Split(' '))
+            foreach (var word in paragraph.Split(' ').SelectMany(w => Pieces(w, maxWidth)))
             {
                 var candidate = current.Length == 0 ? word : current + " " + word;
                 if (current.Length > 0 && _ui.MeasureWidth(candidate, TextScale) > maxWidth)
@@ -214,5 +227,25 @@ internal sealed class ConfirmDialog : IDisposable
         }
 
         return lines;
+    }
+
+    // A word wider than a line (a folder path) in pieces that fit: each piece ends after a \ or / where it can.
+    private IEnumerable<string> Pieces(string word, float maxWidth)
+    {
+        while (word.Length > 1 && _ui.MeasureWidth(word, TextScale) > maxWidth)
+        {
+            var fit = 1;
+            while (fit < word.Length && _ui.MeasureWidth(word[..(fit + 1)], TextScale) <= maxWidth)
+            {
+                fit++;
+            }
+
+            var separator = word.LastIndexOfAny(['\\', '/'], fit - 1);
+            var cut = separator > 0 ? separator + 1 : fit;
+            yield return word[..cut];
+            word = word[cut..];
+        }
+
+        yield return word;
     }
 }

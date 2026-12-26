@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Wisko.Engine.Graphics;
 using Wisko.Engine.Input;
+using Wisko.Engine.Platform;
 using Wisko.Engine.Rendering;
 using Wisko.Engine.Rendering.Backend;
 using Wisko.Engine.Rendering.Backend.Bgfx;
@@ -25,8 +27,12 @@ internal sealed class EngineWindow : GameWindow
 {
     private readonly InputManager _input;
     private readonly Renderer _renderer;
-    private readonly EngineApplication _application;
+    private readonly IWindowApplication _application;
     private readonly RenderBackendKind _backend;
+
+    // A standalone game may turn vsync off and cap its frame rate (the editor keeps vsync, no cap).
+    private readonly bool _vsync;
+    private readonly FrameRateLimiter? _frameLimiter;
     private readonly int _bgfxMsaaSamples;
     private readonly BgfxDevice? _device;
     private IntPtr _nsWindow;
@@ -47,7 +53,7 @@ internal sealed class EngineWindow : GameWindow
         EngineApplicationSettings settings,
         InputManager input,
         Renderer renderer,
-        EngineApplication application,
+        IWindowApplication application,
         int samples)
         : base(GameWindowSettings.Default, CreateNativeWindowSettings(settings, samples))
     {
@@ -55,9 +61,11 @@ internal sealed class EngineWindow : GameWindow
         _backend = settings.RenderBackend;
         _bgfxMsaaSamples = settings.BgfxMsaaSamples;
         _device = _backend == RenderBackendKind.Bgfx ? new BgfxDevice() : null;
-        _framePacer = OperatingSystem.IsWindows() && _backend == RenderBackendKind.OpenGL
+        _vsync = settings.VSync;
+        _framePacer = OperatingSystem.IsWindows() && _backend == RenderBackendKind.OpenGL && settings.VSync
             ? CompositorFramePacer.CreateForWindows()
             : null;
+        _frameLimiter = settings.FrameRateLimit > 0 ? new FrameRateLimiter(settings.FrameRateLimit) : null;
         _input = input;
         _renderer = renderer;
         _application = application;
@@ -67,7 +75,7 @@ internal sealed class EngineWindow : GameWindow
     /// Creates the editor window. If the window cannot be created with MSAA at all, it is created again without
     /// (and logged), so a missing MSAA mode never stops the editor from starting.
     /// </summary>
-    public static EngineWindow Create(EngineApplicationSettings settings, InputManager input, Renderer renderer, EngineApplication application)
+    public static EngineWindow Create(EngineApplicationSettings settings, InputManager input, Renderer renderer, IWindowApplication application)
     {
         // No display (asleep or disconnected): window creation would crash natively, so stop here with a message.
         DisplayAvailability.EnsureDisplay();
@@ -93,6 +101,7 @@ internal sealed class EngineWindow : GameWindow
     {
         base.OnLoad();
         CursorState = CursorState.Normal;
+        RefreshDisplayModes();
         if (_device is not null)
         {
             InitializeBgfxDevice(_device);
@@ -101,6 +110,13 @@ internal sealed class EngineWindow : GameWindow
         if (_framePacer is not null)
         {
             Console.WriteLine("[Renderer] Frame pacing: desktop compositor (DwmFlush)");
+        }
+        else if (!_vsync && _backend == RenderBackendKind.OpenGL)
+        {
+            VSync = VSyncMode.Off;
+            Console.WriteLine(_frameLimiter is null
+                ? "[Renderer] Frame pacing: vsync off, no frame rate limit"
+                : $"[Renderer] Frame pacing: vsync off, at most {_frameLimiter.FramesPerSecond} frames per second");
         }
 
         if (_backend == RenderBackendKind.OpenGL)
@@ -126,7 +142,7 @@ internal sealed class EngineWindow : GameWindow
     {
         base.OnUpdateFrame(args);
 
-        if (KeyboardState.IsKeyPressed(Keys.Escape))
+        if (_application.InterceptsEscape && KeyboardState.IsKeyPressed(Keys.Escape))
         {
             if (!_application.TryConsumeEscape())
             {
@@ -136,13 +152,17 @@ internal sealed class EngineWindow : GameWindow
             return;
         }
 
+        var updateStart = System.Diagnostics.Stopwatch.GetTimestamp();
         _application.Update((float)args.Time);
+        Wisko.Engine.Graphics.RenderStatistics.ReportFrameTimes(System.Diagnostics.Stopwatch.GetElapsedTime(updateStart).TotalMilliseconds, null);
     }
 
     protected override void OnRenderFrame(FrameEventArgs args)
     {
         base.OnRenderFrame(args);
+        var renderStart = System.Diagnostics.Stopwatch.GetTimestamp();
         _application.Render();
+        Wisko.Engine.Graphics.RenderStatistics.ReportFrameTimes(null, System.Diagnostics.Stopwatch.GetElapsedTime(renderStart).TotalMilliseconds);
 
         // OpenGL presents through the window's context. bgfx owns presentation (bgfx.frame()), so a
         // NoAPI window must never call SwapBuffers.
@@ -150,6 +170,7 @@ internal sealed class EngineWindow : GameWindow
         {
             SwapBuffers();
             _framePacer?.AfterPresent();
+            _frameLimiter?.AfterPresent();
             return;
         }
 
@@ -212,7 +233,8 @@ internal sealed class EngineWindow : GameWindow
         {
             ClientSize = new Vector2i(settings.Width, settings.Height),
             Title = settings.Title,
-            Icon = settings.Icon
+            Icon = settings.Icon,
+            WindowBorder = settings.Resizable ? WindowBorder.Resizable : WindowBorder.Fixed
         };
 
         switch (settings.RenderBackend)
@@ -350,14 +372,178 @@ internal sealed class EngineWindow : GameWindow
     /// Play: a script locked or unlocked the mouse (Input.SetMouseLocked). Locked, the cursor is hidden and held in the
     /// window while mouse movement keeps arriving (mouse look); unlocked, it is the normal cursor again.
     /// </summary>
+    // Immersive Play's fullscreen (exclusive and borderless in 1.0.0): the window before it, put back when Play ends.
+    private WindowState? _stateBeforeFullscreen;
+    private (Vector2i Location, Vector2i Size, WindowBorder Border)? _windowBeforeFullscreen;
+    private FullscreenMethod _fullscreenMethod;
+
+    private enum FullscreenMethod
+    {
+        None,
+        DesktopMode,
+        ChosenMode,
+        Borderless
+    }
+
+    /// <summary>How the window is fullscreen now (tests): "none", "desktop mode", "chosen mode" or "borderless".</summary>
+    internal string FullscreenMethodName => _fullscreenMethod switch
+    {
+        FullscreenMethod.DesktopMode => "desktop mode",
+        FullscreenMethod.ChosenMode => "chosen mode",
+        FullscreenMethod.Borderless => "borderless",
+        _ => "none"
+    };
+
+    /// <summary>The monitor the window is on exclusively (null: none), for tests.</summary>
+    internal unsafe bool OnMonitorExclusively => GLFW.GetWindowMonitor(WindowPtr) != null;
+
+    internal void SetPlayFullscreen(bool on) => SetPlayFullscreen(on, EditorGraphicsPreferences.Default);
+
+    internal unsafe void SetPlayFullscreen(bool on, EditorGraphicsPreferences preferences)
+    {
+        if (on)
+        {
+            if (_fullscreenMethod != FullscreenMethod.None || WindowState == WindowState.Fullscreen)
+            {
+                return;
+            }
+
+            RefreshDisplayModes();
+            _stateBeforeFullscreen = WindowState;
+            if (WindowState is WindowState.Maximized or WindowState.Minimized)
+            {
+                WindowState = WindowState.Normal;
+            }
+
+            _windowBeforeFullscreen = (Location, ClientSize, WindowBorder);
+            var monitor = CurrentMonitorHandle();
+            if (preferences.PlayFullscreen == FullscreenKind.Borderless && monitor != null)
+            {
+                // A window without a border over the whole monitor: the video mode stays the desktop's.
+                GLFW.GetMonitorPos(monitor, out var mx, out var my);
+                var mode = GLFW.GetVideoMode(monitor);
+                WindowBorder = WindowBorder.Hidden;
+                Location = new Vector2i(mx, my);
+                ClientSize = new Vector2i(mode->Width, mode->Height);
+                _fullscreenMethod = FullscreenMethod.Borderless;
+                Console.WriteLine($"[Window] Borderless fullscreen {mode->Width}x{mode->Height}");
+                return;
+            }
+
+            var chosen = DisplayModes.Resolve(preferences.ExclusiveWidth, preferences.ExclusiveHeight, preferences.ExclusiveRefreshRate);
+            if (monitor != null && chosen is { } m && preferences.ExclusiveWidth > 0)
+            {
+                // Exclusive in a chosen video mode: the monitor switches to it until Play ends.
+                GLFW.SetWindowMonitor(WindowPtr, monitor, 0, 0, m.Width, m.Height, m.RefreshRate);
+                _fullscreenMethod = FullscreenMethod.ChosenMode;
+                Console.WriteLine($"[Window] Exclusive fullscreen {m.Width}x{m.Height} {m.RefreshRate} Hz");
+                return;
+            }
+
+            if (preferences.ExclusiveWidth > 0 && chosen is null)
+            {
+                Console.WriteLine($"[Window] The saved fullscreen mode {preferences.ExclusiveWidth}x{preferences.ExclusiveHeight} is not offered by this monitor; using its current mode");
+            }
+
+            // Exclusive in the desktop's mode.
+            WindowState = WindowState.Fullscreen;
+            _fullscreenMethod = FullscreenMethod.DesktopMode;
+            return;
+        }
+
+        switch (_fullscreenMethod)
+        {
+            case FullscreenMethod.ChosenMode when _windowBeforeFullscreen is { } before:
+                // GLFW places the content area; Location includes the frame, so it is set again afterwards.
+                GLFW.SetWindowMonitor(WindowPtr, null, before.Location.X, before.Location.Y, before.Size.X, before.Size.Y, 0);
+                Location = before.Location;
+                ClientSize = before.Size;
+                break;
+            case FullscreenMethod.Borderless when _windowBeforeFullscreen is { } before:
+                WindowBorder = before.Border;
+                Location = before.Location;
+                ClientSize = before.Size;
+                break;
+        }
+
+        if (_stateBeforeFullscreen is { } previous)
+        {
+            WindowState = previous;
+            _stateBeforeFullscreen = null;
+        }
+
+        _windowBeforeFullscreen = null;
+        _fullscreenMethod = FullscreenMethod.None;
+    }
+
+    // The monitor the window's centre is on (the primary one when unknown).
+    private unsafe OpenTK.Windowing.GraphicsLibraryFramework.Monitor* CurrentMonitorHandle()
+    {
+        var count = 0;
+        var monitors = GLFW.GetMonitorsRaw(out count);
+        var centre = Location + ClientSize / 2;
+        for (var i = 0; i < count; i++)
+        {
+            GLFW.GetMonitorPos(monitors[i], out var x, out var y);
+            var mode = GLFW.GetVideoMode(monitors[i]);
+            if (mode != null && centre.X >= x && centre.X < x + mode->Width && centre.Y >= y && centre.Y < y + mode->Height)
+            {
+                return monitors[i];
+            }
+        }
+
+        return GLFW.GetPrimaryMonitor();
+    }
+
+    /// <summary>Reads the window's monitor's video modes into <see cref="DisplayModes"/> (the fullscreen choice lists them).</summary>
+    internal unsafe void RefreshDisplayModes()
+    {
+        var monitor = CurrentMonitorHandle();
+        if (monitor == null)
+        {
+            return;
+        }
+
+        var modes = GLFW.GetVideoModes(monitor);
+        var current = GLFW.GetVideoMode(monitor);
+        var list = new List<DisplayMode>();
+        foreach (var m in modes)
+        {
+            list.Add(new DisplayMode(m.Width, m.Height, m.RefreshRate));
+        }
+
+        DisplayModes.Set(list, current == null ? null : new DisplayMode(current->Width, current->Height, current->RefreshRate));
+    }
+
     internal void SetGameCursorLocked(bool locked)
     {
         _gameCursorLocked = locked;
         if (!_rightMouseLookActive)
         {
-            CursorState = locked ? CursorState.Grabbed : CursorState.Normal;
+            CursorState = locked ? CursorState.Grabbed : FreeCursorState;
         }
     }
+
+    /// <summary>
+    /// An exported game without a visible cursor: the cursor is hidden over the window whenever the
+    /// game does not hold the mouse. The editor always shows it.
+    /// </summary>
+    internal bool GameCursorHidden
+    {
+        get => _gameCursorHidden;
+        set
+        {
+            _gameCursorHidden = value;
+            if (!_rightMouseLookActive && !_gameCursorLocked)
+            {
+                CursorState = FreeCursorState;
+            }
+        }
+    }
+
+    private bool _gameCursorHidden;
+
+    private CursorState FreeCursorState => _gameCursorHidden ? CursorState.Hidden : CursorState.Normal;
 
     private void EndRightMouseLook(bool restoreCursor)
     {
@@ -367,7 +553,7 @@ internal sealed class EngineWindow : GameWindow
         }
 
         _rightMouseLookActive = false;
-        CursorState = _gameCursorLocked ? CursorState.Grabbed : CursorState.Normal;
+        CursorState = _gameCursorLocked ? CursorState.Grabbed : FreeCursorState;
 
         if (restoreCursor)
         {

@@ -213,7 +213,7 @@ internal static class ChatRefinementChecks
             StepHolding(play, 1, faults, "Slash");
             Step(play, 2, faults);
             report.Check($"No chat unless asked: a new {template} project in Play shows no chat interface, and / focuses nothing",
-                play.Gui.Document.Elements.Any() == false && play.Gui.FocusedTextBoxId is null && play.Gameplay!.Chat.FindChannel("General")!.Count == 0,
+                !play.Gui.Document.Elements.Any() && play.Gui.FocusedTextBoxId is null && play.Gameplay!.Chat.FindChannel("General")!.Count == 0,
                 $"{play.Gui.Document.Elements.Count()} GUI elements");
             play.Stop(world);
             play.Dispose();
@@ -231,7 +231,7 @@ internal static class ChatRefinementChecks
         StepHolding(quietPlay, 1, quietFaults, "Slash");
         Step(quietPlay, 2, quietFaults);
         report.Check("No chat unless asked: a game whose scripts never use Chat has no chat GUI and / does nothing",
-            quietPlay.Gui.Document.Elements.Any() == false && quietPlay.Gui.FocusedTextBoxId is null && quietFaults.Count == 0);
+            !quietPlay.Gui.Document.Elements.Any() && quietPlay.Gui.FocusedTextBoxId is null && quietFaults.Count == 0);
         quietPlay.Stop(quiet);
         quietPlay.Dispose();
     }

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The runtime of every game exported from Wisko (Game Export V1). The export copies its published files into a
+       game's Runtime folder; the game's own executable starts it (see docs/game-export-v1/WISKO-STANDALONE-RUNTIME-ARCHITECTURE.md).
+       Published self-contained for win-x64 by scripts/build-player-runtime.ps1: the player needs no .NET install. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Wisko.Player</RootNamespace>
+    <AssemblyName>Wisko.Player</AssemblyName>
+    <!-- The engine version every exported game records (it matches the editor's). -->
+    <Version>$(WiskoVersion)</Version>
+    <!-- No icon here: each exported game's executable gets the game's own icon. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Engine\Wisko.Engine.csproj" />
+  </ItemGroup>
+
+  <!-- An exported game needs neither file dialogs (nfd.dll, editor only) nor Assimp (Assimp64.dll: exported games load
+       their models from the cooked copies the export writes). Both DLLs also need Microsoft's Visual C++ runtime, which
+       a player's computer may not have; leaving them out keeps exported games free of it. The macOS and Linux natives
+       never reach a win-x64 publish. -->
+  <Target Name="WiskoPlayerLeaveOutEditorNatives" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(Filename)%(Extension)' == 'nfd.dll' or '%(Filename)%(Extension)' == 'Assimp64.dll' or '%(Filename)%(Extension)' == 'libassimp.5.dylib'" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(Filename)%(Extension)' == 'nfd.dll' or '%(Filename)%(Extension)' == 'Assimp64.dll' or '%(Filename)%(Extension)' == 'libassimp.5.dylib'" />
+    </ItemGroup>
+  </Target>
+
+</Project>

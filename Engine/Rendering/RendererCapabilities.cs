@@ -22,6 +22,13 @@ internal sealed record RendererCapabilities
     public static RendererCapabilities MetalClassic { get; } = new(false, false, "This Mac draws the Classic renderer (Metal)",
         "The pictures show the Universal renderer (Windows); this Mac draws Classic, without shadows.");
 
+    /// <summary>bgfx / Metal with the Universal renderer (camera feeds arrive in M7).</summary>
+    public static RendererCapabilities MetalUniversal { get; } = new(true, false, null, null);
+
+    /// <summary>bgfx / Metal where the Universal renderer could not start or is not eligible: Classic, with the reason.</summary>
+    public static RendererCapabilities MetalUniversalUnavailable(string reason) => new(false, false, $"Universal (Metal) is not available here: {reason}",
+        "The pictures show the Universal renderer, which could not start here: worlds draw with Classic.");
+
     /// <summary>OpenGL whose Universal renderer could not start (the log says why).</summary>
     public static RendererCapabilities UniversalFailed { get; } = new(false, true, "Universal could not start here (see the log)",
         "The pictures show the Universal renderer, which could not start here: worlds draw with Classic.");
@@ -46,6 +53,9 @@ internal sealed record RendererCapabilities
     /// <summary>Tone mapping, white balance, bloom, ambient occlusion, vignette (Classic has exposure, saturation and contrast).</summary>
     public bool PostProcessing => UniversalRenderer;
 
+    /// <summary>The Mac's adaptive 3D resolution (Universal on Metal): the "3D Resolution" preference applies.</summary>
+    public bool AdaptiveResolution => ReferenceEquals(this, MetalUniversal);
+
     /// <summary>Lua camera feeds in GUI Images (OpenGL only).</summary>
     public bool CameraFeeds { get; }
 
@@ -54,6 +64,15 @@ internal sealed record RendererCapabilities
 
     public static RendererCapabilities For(RenderBackendKind backend, bool universalCanStart) =>
         backend != RenderBackendKind.OpenGL ? MetalClassic : universalCanStart ? Full : UniversalFailed;
+
+    /// <summary>
+    /// With the Universal renderer on Metal requested (<paramref name="metalUniversalRequested"/>): Metal Universal when it
+    /// can start, else Classic with <paramref name="metalReason"/>. Otherwise as <see cref="For(RenderBackendKind, bool)"/>.
+    /// </summary>
+    public static RendererCapabilities For(RenderBackendKind backend, bool universalCanStart, bool metalUniversalRequested, string? metalReason) =>
+        backend == RenderBackendKind.OpenGL || !metalUniversalRequested
+            ? For(backend, universalCanStart)
+            : universalCanStart ? MetalUniversal : MetalUniversalUnavailable(metalReason ?? "see the log");
 
     /// <summary>
     /// The short notice when a project set to the Universal renderer is drawn with Classic here (null otherwise).

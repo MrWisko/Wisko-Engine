@@ -1,10 +1,18 @@
 # bgfx shaders
 
-Compiled Metal binaries in `compiled/metal/*.bin` are embedded into Wisko.Engine and loaded at runtime
-(no runtime compilation). Compiled with shaderc built from the pinned bgfx commit
-`abf165d8a78f962ad05da05f10adf0380bce286d` (shaderc 1.19.163, API 163; see `ThirdParty/bgfx/VERSION.txt`).
-shaderc is not part of this repository. Run in this folder, with `SHADERC` = that shaderc binary and
-`BGFX_SRC` = that checkout's `bgfx/src`.
+Compiled Metal binaries in `compiled/metal/*.bin` are embedded into Wisko.Engine and loaded at runtime. They carry MSL
+source text, which the Metal driver compiles when bgfx creates the program; there is no compilation in Wisko itself.
+Compiled with shaderc built from the pinned bgfx commit `abf165d8a78f962ad05da05f10adf0380bce286d` (shaderc 1.19.163,
+API 163; see `ThirdParty/bgfx/VERSION.txt`). shaderc is not part of this repository.
+
+**Use `tools/shaders/`:**
+- `build-shaderc.sh` builds shaderc from the pinned commits;
+- `metal-shaders.sh compile` compiles every shader in `tools/shaders/metal-shaders.txt` and updates
+  `metal-shaders.lock`;
+- `metal-shaders.sh check` proves the binaries match the sources.
+
+The commands below are what those scripts run, kept for reference. They run in this folder, with `SHADERC` = that
+shaderc binary and `BGFX_SRC` = that checkout's `bgfx/src`.
 
 ## Screen UI (Project Hub, editor toolbar and panels) — `varying.def.sc`
 
@@ -39,6 +47,14 @@ done
 ```
 
 Metal only for now; Direct3D 11 binaries come with the Windows backend.
+
+## Universal renderer (Universal Graphics M2+) — `universal/`, `universal/varying.universal.def.sc`
+
+The Universal renderer on Metal (`BgfxUniversalBackend`; development flag `--universal-metal=on` until M8). The sources
+translate the OpenGL renderer's GLSL (`Engine/Rendering/Universal/Shaders`) with vec4-packed uniforms, the frame's
+lights in an RGBA32F texture and bgfx's sampling macros, and include the shared shading library
+(`Engine/Rendering/Universal/Shaders/shared/*.glsl`) and `atmosphere.sh`. Compiled into `compiled/metal/universal/` by
+`tools/shaders/metal-shaders.sh` from the one manifest; see `tools/shaders/README.md`.
 
 ## Skinned meshes (Animation)
 

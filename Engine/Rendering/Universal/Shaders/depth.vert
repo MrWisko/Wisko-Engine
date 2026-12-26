@@ -13,9 +13,18 @@ layout (std140) uniform BoneBlock
 };
 #endif
 
+#ifdef INSTANCED
+// Wisko 1.0.0 (M6b): many copies of one mesh in one draw; each copy's model matrix comes from this block.
+layout (std140) uniform InstanceBlock
+{
+    mat4 uInstanceModels[128];
+};
+#else
 uniform mat4 uModel;
+#endif
 uniform mat4 uViewProjection;
 uniform vec2 uUvScale;
+uniform vec2 uUvOffset;
 
 out vec2 vUv;
 out vec3 vWorldPos;
@@ -31,9 +40,13 @@ void main()
               + aWeights.w * uBones[int(aJoints.w + 0.5)];
     position = skin * position;
 #endif
+#ifdef INSTANCED
+    vec4 world = uInstanceModels[gl_InstanceID] * position;
+#else
     vec4 world = uModel * position;
+#endif
     vWorldPos = world.xyz;
-    vUv = aUv * uUvScale;
+    vUv = aUv * uUvScale + uUvOffset;
     vAlpha = aColor.a;
     gl_Position = uViewProjection * world;
 }

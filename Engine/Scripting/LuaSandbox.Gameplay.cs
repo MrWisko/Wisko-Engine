@@ -20,6 +20,12 @@ internal static partial class LuaSandbox
     /// <summary>The gameplay prelude's source (UTF-8).</summary>
     public static byte[] GameplayPrelude => GameplayPreludeSource.Value;
 
+    private static readonly Lazy<byte[]> ApiPreludeSource = new(() => ReadResource("Engine.Lua.api.lua")
+        ?? throw new InvalidOperationException("the engine's API prelude (Engine.Lua.api.lua) is missing"));
+
+    /// <summary>The API prelude's source (UTF-8): the Lua side of the bound C# API and the Lua value types (Scripting/Api).</summary>
+    public static byte[] ApiPrelude => ApiPreludeSource.Value;
+
     /// <summary>The names of the built-in modules ("Wisko.Dialogue", ...), sorted.</summary>
     public static IReadOnlyList<string> BuiltinModuleNames { get; } = typeof(LuaSandbox).Assembly.GetManifestResourceNames()
         .Where(name => name.StartsWith(ModuleResourcePrefix, StringComparison.Ordinal) && name.EndsWith(".lua", StringComparison.Ordinal))

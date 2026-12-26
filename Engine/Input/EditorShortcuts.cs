@@ -12,7 +12,9 @@ internal readonly record struct EditorShortcutKeys(
     bool Group,
     bool Ungroup,
     bool Save,
-    bool CommandHeld);
+    bool CommandHeld,
+    bool Copy = false,
+    bool Paste = false);
 
 /// <summary>
 /// The 3D editor's command shortcuts (Undo, Redo, Duplicate, Group, Ungroup, Save Project) for the platform's convention
@@ -40,7 +42,9 @@ internal static class EditorShortcuts
                 Group: control && !shift && pressed('G'),
                 Ungroup: control && shift && pressed('G'),
                 Save: control && !shift && pressed('S'),
-                CommandHeld: control);
+                CommandHeld: control,
+                Copy: control && !shift && pressed('C'),
+                Paste: control && !shift && pressed('V'));
         }
 
         // Command alone (Ctrl+Command is not an editor shortcut); Ctrl still keeps the letters from flying the camera.
@@ -52,6 +56,8 @@ internal static class EditorShortcuts
             Group: command && !shift && pressed('G'),
             Ungroup: command && shift && pressed('G'),
             Save: command && !shift && pressed('S'),
-            CommandHeld: super || control);
+            CommandHeld: super || control,
+            Copy: command && !shift && pressed('C'),
+            Paste: command && !shift && pressed('V'));
     }
 }

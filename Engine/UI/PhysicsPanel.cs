@@ -38,7 +38,13 @@ internal readonly record struct PhysicsPanelView(
     bool Editable,
     PhysicsPanelField EditingField = PhysicsPanelField.None,
     string EditText = "",
-    bool EditSelectAll = false);
+    bool EditSelectAll = false,
+    string Collider = "Default",
+    string ColliderHint = "",
+    ToggleState CanTouch = ToggleState.None,
+    ToggleState CanQuery = ToggleState.None,
+    ToggleState Continuous = ToggleState.None,
+    bool ShowColliders = false);
 
 /// <summary>
 /// The Physics panel: a column docked on the left under the toolbar, the counterpart of World on the right and drawn
@@ -69,6 +75,16 @@ internal sealed class PhysicsPanel : IDisposable
     private const float CanCollideRowY = CollisionHeaderY + 20f;
     private const float IsTriggerRowY = CanCollideRowY + RowHeight;
     private const float FrictionRowY = IsTriggerRowY + RowHeight;
+
+    // The collider choice and the query / touch / continuous settings, then the editor's collider view.
+    private const float ColliderRowY = FrictionRowY + RowHeight;
+    private const float ColliderHintY = ColliderRowY + RowHeight;
+    private const float CanTouchRowY = ColliderHintY + 18f;
+    private const float CanQueryRowY = CanTouchRowY + RowHeight;
+    private const float ContinuousRowY = CanQueryRowY + RowHeight;
+    private const float ViewHeaderY = ContinuousRowY + RowHeight + 10f;
+    private const float ShowCollidersRowY = ViewHeaderY + 20f;
+    private const float ChoiceWidth = 118f;
     private const float CheckboxSize = 16f;
 
     // The value boxes and buttons inside a row, from its right edge.
@@ -123,6 +139,19 @@ internal sealed class PhysicsPanel : IDisposable
     public static UiBox IsTriggerRow(UiBox panel) => Row(panel, IsTriggerRowY);
 
     public static UiBox FrictionRow(UiBox panel) => Row(panel, FrictionRowY);
+
+    public static UiBox ColliderRow(UiBox panel) => Row(panel, ColliderRowY);
+
+    /// <summary>The collider choice: its left half steps back, its right half forward.</summary>
+    public static UiBox ColliderChoice(UiBox panel) => FieldAtRight(ColliderRow(panel), ChoiceWidth);
+
+    public static UiBox CanTouchRow(UiBox panel) => Row(panel, CanTouchRowY);
+
+    public static UiBox CanQueryRow(UiBox panel) => Row(panel, CanQueryRowY);
+
+    public static UiBox ContinuousRow(UiBox panel) => Row(panel, ContinuousRowY);
+
+    public static UiBox ShowCollidersRow(UiBox panel) => Row(panel, ShowCollidersRowY);
 
     /// <summary>The mass value: Auto's mass or the manual one. Clicking it starts typing a manual mass.</summary>
     public static UiBox MassField(UiBox panel) => FieldAtRight(MassRow(panel), MassFieldWidth);
@@ -198,7 +227,15 @@ internal sealed class PhysicsPanel : IDisposable
             DrawCheckRow(CanCollideRow(panel), "Can Collide", view.CanCollide, view.Editable, mouseX, mouseY);
             DrawCheckRow(IsTriggerRow(panel), "Is Trigger", view.IsTrigger, view.Editable, mouseX, mouseY);
             DrawFrictionRow(panel, view, caretVisible, mouseX, mouseY);
+            DrawColliderRow(panel, view, mouseX, mouseY);
+            DrawCheckRow(CanTouchRow(panel), "Can Touch", view.CanTouch, view.Editable, mouseX, mouseY);
+            DrawCheckRow(CanQueryRow(panel), "Can Query", view.CanQuery, view.Editable, mouseX, mouseY);
+            DrawCheckRow(ContinuousRow(panel), "Continuous (fast)", view.Continuous, view.Editable, mouseX, mouseY);
         }
+
+        // The editor's view setting works in Play too (it changes nothing in the project).
+        _ui.DrawString(panel.X + SidePadding, panel.Y + ViewHeaderY, "View", SectionText, SmallTextScale, FontWeight.SemiBold);
+        DrawCheckRow(ShowCollidersRow(panel), "Show Colliders", view.ShowColliders ? ToggleState.On : ToggleState.Off, true, mouseX, mouseY);
 
         _ui.SetClip(null);
         _ui.Flush(screenWidth, screenHeight);
@@ -295,6 +332,27 @@ internal sealed class PhysicsPanel : IDisposable
 
         var text = view.Friction is { } value ? FormatFriction(value) : "Mixed";
         DrawField(FrictionField(panel), PhysicsPanelField.Friction, text, view.Friction is null, view, caretVisible, mouseX, mouseY);
+    }
+
+    // "Collider", the choice with < > (click the left half for the previous one, the right half for the next) and a
+    // muted line saying what the choice does for this selection.
+    private void DrawColliderRow(UiBox panel, PhysicsPanelView view, float mouseX, float mouseY)
+    {
+        DrawRowLabel(ColliderRow(panel), "Collider", view.Editable);
+        var choice = ColliderChoice(panel);
+        var hover = view.Editable && choice.Contains(mouseX, mouseY);
+        _ui.DrawRect(choice.X, choice.Y, choice.Width, choice.Height, hover ? ButtonHover : ButtonFill);
+        _ui.DrawBorderRect(choice.X, choice.Y, choice.Width, choice.Height, view.Editable ? FieldBorder : DisabledBorder, 1f);
+        var color = view.Editable ? Text : Muted;
+        var lineHeight = _ui.MeasureLineHeight(SmallTextScale);
+        var textY = choice.Y + (choice.Height - lineHeight) * 0.5f;
+        _ui.DrawString(choice.X + 5f, textY, "<", color, SmallTextScale);
+        _ui.DrawString(choice.X + choice.Width - 5f - _ui.MeasureWidth(">", SmallTextScale), textY, ">", color, SmallTextScale);
+        DrawCentered(choice, Shorten(view.Collider, choice.Width - 28f), color);
+        if (view.ColliderHint.Length > 0)
+        {
+            _ui.DrawString(panel.X + SidePadding, panel.Y + ColliderHintY, Shorten(view.ColliderHint, MathF.Max(0f, panel.Width - SidePadding * 2f)), Muted, SmallTextScale * 0.9f);
+        }
     }
 
     // A value box. While it is being typed in: the typed text (highlighted while it is all selected, so the first key

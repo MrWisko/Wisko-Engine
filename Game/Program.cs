@@ -9,6 +9,14 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
+        // Wisko.exe --build-info: prints which build this is (JSON) and exits, before the log starts (a check must not push
+        // the last editor session's log out). Scripts use it to check an installed copy (scripts\update-developer-install.ps1).
+        if (args.Any(a => string.Equals(a, "--build-info", StringComparison.OrdinalIgnoreCase)))
+        {
+            Console.WriteLine(BuildInfoJson());
+            return 0;
+        }
+
         AppLog.Start();
         AppDomain.CurrentDomain.UnhandledException += (_, e) => AppLog.Fatal(e.ExceptionObject as Exception);
         try
@@ -22,8 +30,35 @@ internal static class Program
         }
     }
 
+    // What --build-info prints: the build identity, the folder it runs from and what Export Game finds next to it.
+    private static string BuildInfoJson()
+    {
+        var build = BuildIdentity.Current;
+        var runtime = Wisko.Engine.Export.PlayerRuntimeTemplate.Locate(out _);
+        return System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["product"] = "Wisko Engine",
+            ["version"] = build.Version,
+            ["buildId"] = build.BuildId,
+            ["commit"] = build.Commit,
+            ["branch"] = build.Branch,
+            ["builtUtc"] = build.BuiltUtc?.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture),
+            ["sourceModified"] = build.SourceModified,
+            ["appFolder"] = AppContext.BaseDirectory,
+            ["gameRuntime"] = runtime?.EngineVersion,
+            ["gameRuntimeFolder"] = runtime?.Folder,
+            ["innoSetup"] = Wisko.Engine.Export.InstallerBuilder.FindCompiler() is not null
+        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+    }
+
     private static int Run(string[] args)
     {
+        // Wisko.exe --export "<project folder>" [options]: export a game without opening the editor (build scripts).
+        if (Wisko.Engine.Export.ExportCommand.IsRequested(args))
+        {
+            return Wisko.Engine.Export.ExportCommand.Run(args);
+        }
+
         if (!RenderBackendArguments.TryParse(args, out var renderBackend, out var argumentError))
         {
             Console.Error.WriteLine($"[Startup] {argumentError}");
@@ -41,6 +76,10 @@ internal static class Program
 
         var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?";
         Console.WriteLine($"[Startup] Wisko Engine {version} on {RuntimeInformation.OSDescription} {RuntimeInformation.ProcessArchitecture}");
+        var build = BuildIdentity.Current;
+        Console.WriteLine(build.IsStamped
+            ? $"[Startup] Build {build.BuildId}, source commit {build.Commit}{(build.Branch is null ? string.Empty : $" ({build.Branch})")}{(build.SourceModified == true ? ", with uncommitted changes" : string.Empty)}"
+            : "[Startup] Build: local build (no build id or source commit)");
         Console.WriteLine($"[Startup] App directory: {AppContext.BaseDirectory}");
         if (AppLog.FilePath is not null)
         {
@@ -60,7 +99,9 @@ internal static class Program
                 "[BrandingIcon] macOS: no window icon is set (GLFW cannot set one there); the Dock shows the app bundle's icon");
         }
 
-        if (!TryGetProjectsFolder(args, out var projectsRoot, out var projectsError))
+        if (!TryGetFolderArgument(args, "--projects", out var projectsRoot, out var projectsError)
+            || !TryGetFolderArgument(args, "--workspace", out var workspaceRoot, out projectsError)
+            || !TryGetFolderArgument(args, "--suggest-workspace", out var suggestedWorkspace, out projectsError))
         {
             Console.Error.WriteLine($"[Startup] {projectsError}");
             return 2;
@@ -72,7 +113,16 @@ internal static class Program
             return 2;
         }
 
-        Console.WriteLine($"[Startup] Projects folder: {projectsRoot}");
+        // Development flag (Universal Graphics M2-M7): the Universal renderer on Metal. Off unless asked for.
+        var universalOnMetal = args.Any(a => string.Equals(a, "--universal-metal=on", StringComparison.OrdinalIgnoreCase));
+        if (renderBackend == RenderBackendKind.Bgfx)
+        {
+            Console.WriteLine($"[Startup] Universal renderer on Metal: {(universalOnMetal ? "on (--universal-metal=on, development)" : "off")}");
+        }
+
+        Console.WriteLine(projectsRoot is not null ? $"[Startup] Projects folder: {projectsRoot} (--projects)"
+            : workspaceRoot is not null ? $"[Startup] Workspace: {workspaceRoot} (--workspace)"
+            : "[Startup] Workspace: the one chosen on this computer");
         var settings = new EngineApplicationSettings
         {
             Title = "Wisko Engine",
@@ -80,8 +130,11 @@ internal static class Program
             Height = 720,
             Icon = applyWindowIcon ? windowIcon : null,
             ProjectsRootPath = projectsRoot,
+            WorkspaceRootPath = workspaceRoot,
+            SuggestedWorkspacePath = suggestedWorkspace,
             RenderBackend = renderBackend,
-            BgfxMsaaSamples = msaa
+            BgfxMsaaSamples = msaa,
+            UniversalOnMetal = universalOnMetal
         };
 
         // Both backends run the same editor; bgfx is refused (not silently swapped) on unsupported platforms.
@@ -123,28 +176,29 @@ internal static class Program
         return 0;
     }
 
-    // Where the Hub keeps projects: Documents\Wisko\Projects (in the user profile), or the folder given with
-    // --projects <folder> / --projects=<folder> (portable use, tests). The History is kept next to it.
-    private static bool TryGetProjectsFolder(string[] args, out string folder, out string? error)
+    // A folder option: --projects <folder> (a projects folder for this session: portable use, tests; History beside it),
+    // --workspace <folder> (a workspace for this session), --suggest-workspace <folder> (offered first on the first-launch
+    // page). Also as --name=<folder>. Null when not given: the workspace chosen on this computer is used.
+    private static bool TryGetFolderArgument(string[] args, string name, out string? folder, out string? error)
     {
-        folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents", "Wisko", "Projects");
+        folder = null;
         error = null;
         for (var i = 0; i < args.Length; i++)
         {
             string? given = null;
-            if (args[i].Equals("--projects", StringComparison.OrdinalIgnoreCase))
+            if (args[i].Equals(name, StringComparison.OrdinalIgnoreCase))
             {
                 if (i + 1 >= args.Length)
                 {
-                    error = "--projects needs a folder: --projects <folder>";
+                    error = $"{name} needs a folder: {name} <folder>";
                     return false;
                 }
 
                 given = args[i + 1];
             }
-            else if (args[i].StartsWith("--projects=", StringComparison.OrdinalIgnoreCase))
+            else if (args[i].StartsWith(name + "=", StringComparison.OrdinalIgnoreCase))
             {
-                given = args[i]["--projects=".Length..];
+                given = args[i][(name.Length + 1)..];
             }
 
             if (given is null)
@@ -158,7 +212,7 @@ internal static class Program
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
             {
-                error = $"--projects: '{given}' is not a usable folder ({ex.Message})";
+                error = $"{name}: '{given}' is not a usable folder ({ex.Message})";
                 return false;
             }
         }

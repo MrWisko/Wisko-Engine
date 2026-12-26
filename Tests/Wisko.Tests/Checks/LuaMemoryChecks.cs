@@ -223,6 +223,7 @@ internal static class LuaMemoryChecks
             (AnimationDemo.ProjectName, AnimationDemo.Make),
             (GraphicsShowcase.ProjectName, GraphicsShowcase.Make),
             (ReleaseShowcase.ProjectName, ReleaseShowcase.Make),
+            (LuaGuiDemo.ProjectName, LuaGuiDemo.Make),
         };
 
         var peaks = new List<(string Name, long Peak, int Faults, int MemoryFaults)>();

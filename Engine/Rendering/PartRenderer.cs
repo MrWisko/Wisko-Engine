@@ -22,6 +22,27 @@ public sealed partial class PartRenderer : IDisposable
     private const float MaxOutlineThickness = 0.5f;
 
     private readonly List<PartDrawEntry> _entries = new();
+
+    // GPU resource safety: a primitive Part's mesh depends only on its shape and colour, so Parts
+    // share one mesh per (shape, colour), made the first time one of them is drawn by this (Classic) renderer. Under the
+    // Universal renderer no Part holds a mesh here at all; 10,000 Parts in 30 colours hold at most 150 meshes, not
+    // 10,000 (on bgfx/Metal each costs two of its 4,096 buffer handles).
+    private readonly Dictionary<MeshKey, SharedMesh> _shared = new();
+    private readonly List<MeshKey> _released = new();
+
+    private readonly record struct MeshKey(ShapeType Shape, int R, int G, int B);
+
+    private sealed class SharedMesh
+    {
+        public ColoredMesh? Mesh;
+        public int Users;
+    }
+
+    /// <summary>Live shared Part meshes (tests, statistics).</summary>
+    internal int SharedMeshCount => _shared.Values.Count(s => s.Mesh is not null);
+
+    /// <summary>Parts this renderer tracks (tests).</summary>
+    internal int EntryCount => _entries.Count;
     private readonly List<Part> _selectedParts = new();
     private readonly List<HighlightEntry> _highlightEntries = new();
     private readonly ModelMeshCache _modelMeshes = new();
@@ -32,12 +53,30 @@ public sealed partial class PartRenderer : IDisposable
 
     public void Sync(Workspace workspace)
     {
-        Clear();
+        // Stop restores the scene: the same shapes and colours come back. They take the live meshes over before any is
+        // released, so nothing is destroyed and created again in the same frame (that doubled live buffers on bgfx).
+        foreach (var entry in _entries)
+        {
+            Release(entry);
+        }
 
+        _entries.Clear();
+        _modelMeshes.Clear();
+        DisposeBgfxSkinning();
         foreach (var part in workspace.Parts)
         {
-            _entries.Add(CreateEntry(part));
+            var entry = CreateEntry(part);
+            if (part.Model?.Asset is null && _shared.TryGetValue(KeyOf(part), out var shared) && shared.Mesh is not null)
+            {
+                entry.Mesh = shared.Mesh;
+                entry.Key = KeyOf(part);
+                shared.Users++;
+            }
+
+            _entries.Add(entry);
         }
+
+        FlushReleased();
     }
 
     public void RegisterPart(Part part)
@@ -54,8 +93,9 @@ public sealed partial class PartRenderer : IDisposable
                 continue;
             }
 
-            _entries[i].Mesh?.Dispose();
+            Release(_entries[i]);
             _entries.RemoveAt(i);
+            FlushReleased();
 
             if (_selectedParts.Remove(part))
             {
@@ -90,7 +130,8 @@ public sealed partial class PartRenderer : IDisposable
                 continue;
             }
 
-            RebuildEntryMesh(entry);
+            Release(entry); // the next draw takes the mesh for its new shape or colour
+            FlushReleased();
             break;
         }
 
@@ -315,44 +356,81 @@ public sealed partial class PartRenderer : IDisposable
         DisposeBgfxSkinning();
     }
 
-    private static PartDrawEntry CreateEntry(Part part)
+    // No mesh yet: a primitive Part takes its shared mesh when first drawn (EnsureMesh). A loaded model draws from
+    // ModelMeshCache; a model whose asset is missing falls through to its placeholder box.
+    private static PartDrawEntry CreateEntry(Part part) =>
+        new() { Part = part, Mesh = null, CachedShapeType = part.ShapeType, CachedColor = part.Color };
+
+    private static MeshKey KeyOf(Part part)
     {
-        // A loaded model draws from ModelMeshCache; a model whose asset is missing falls through to its placeholder box.
-        if (part.Model?.Asset is not null)
-        {
-            return new PartDrawEntry { Part = part, Mesh = null, CachedShapeType = part.ShapeType, CachedColor = part.Color };
-        }
-
-        var (vertices, indices) = PartMeshBuilder.CreateMesh(part);
-
-        return new PartDrawEntry
-        {
-            Part = part,
-            Mesh = ColoredMesh.FromIndexedVertices(part.Name, vertices, indices),
-            CachedShapeType = part.ShapeType,
-            CachedColor = part.Color
-        };
+        var color = part.Model is null ? part.Color : ModelReference.PlaceholderColor;
+        return new MeshKey(part.ShapeType, BitConverter.SingleToInt32Bits(color.X), BitConverter.SingleToInt32Bits(color.Y),
+            BitConverter.SingleToInt32Bits(color.Z));
     }
 
-    private static void EnsureMesh(PartDrawEntry entry)
+    // Before a draw: the entry holds the shared mesh of its current shape and colour (taking it, or making it).
+    private void EnsureMesh(PartDrawEntry entry)
     {
-        if (entry.Part.Model?.Asset is not null
-            || entry.Part.ShapeType == entry.CachedShapeType
-            && NearlyEqual(entry.Part.Color, entry.CachedColor))
+        if (entry.Part.Model?.Asset is not null)
+        {
+            Release(entry);
+            return;
+        }
+
+        var key = KeyOf(entry.Part);
+        if (entry.Mesh is not null && entry.Key == key)
         {
             return;
         }
 
-        RebuildEntryMesh(entry);
+        Release(entry);
+        if (!_shared.TryGetValue(key, out var shared))
+        {
+            shared = new SharedMesh();
+            _shared[key] = shared;
+        }
+
+        if (shared.Mesh is null)
+        {
+            var (vertices, indices) = PartMeshBuilder.CreateMesh(entry.Part);
+            shared.Mesh = ColoredMesh.FromIndexedVertices($"{entry.Part.ShapeType} part", vertices, indices);
+        }
+
+        shared.Users++;
+        entry.Mesh = shared.Mesh;
+        entry.Key = key;
+        entry.CachedShapeType = entry.Part.ShapeType;
+        entry.CachedColor = entry.Part.Color;
     }
 
-    private static void RebuildEntryMesh(PartDrawEntry entry)
+    // The entry no longer uses its shared mesh; a mesh nobody uses is destroyed at the next FlushReleased.
+    private void Release(PartDrawEntry entry)
     {
-        entry.Mesh?.Dispose();
-        var rebuilt = CreateEntry(entry.Part);
-        entry.Mesh = rebuilt.Mesh;
-        entry.CachedShapeType = rebuilt.CachedShapeType;
-        entry.CachedColor = rebuilt.CachedColor;
+        if (entry.Key is { } key && _shared.TryGetValue(key, out var shared))
+        {
+            shared.Users--;
+            if (shared.Users <= 0)
+            {
+                _released.Add(key);
+            }
+        }
+
+        entry.Key = null;
+        entry.Mesh = null;
+    }
+
+    private void FlushReleased()
+    {
+        foreach (var key in _released)
+        {
+            if (_shared.TryGetValue(key, out var shared) && shared.Users <= 0)
+            {
+                shared.Mesh?.Dispose();
+                _shared.Remove(key);
+            }
+        }
+
+        _released.Clear();
     }
 
     private void EnsureHighlightMesh(HighlightEntry highlight)
@@ -401,13 +479,6 @@ public sealed partial class PartRenderer : IDisposable
         }
 
         _highlightEntries.Clear();
-    }
-
-    private static bool NearlyEqual(Vector3 a, Vector3 b)
-    {
-        return global::System.Math.Abs(a.X - b.X) < 1e-4f
-            && global::System.Math.Abs(a.Y - b.Y) < 1e-4f
-            && global::System.Math.Abs(a.Z - b.Z) < 1e-4f;
     }
 
     private static Matrix4 BuildModelMatrix(Part part) =>
@@ -480,11 +551,13 @@ public sealed partial class PartRenderer : IDisposable
 
     private void Clear()
     {
-        foreach (var entry in _entries)
+        foreach (var shared in _shared.Values)
         {
-            entry.Mesh?.Dispose();
+            shared.Mesh?.Dispose();
         }
 
+        _shared.Clear();
+        _released.Clear();
         _entries.Clear();
         _modelMeshes.Clear();
         DisposeBgfxSkinning();
@@ -496,6 +569,9 @@ public sealed partial class PartRenderer : IDisposable
 
         // Null for a model part: its meshes are shared per asset in ModelMeshCache.
         public required ColoredMesh? Mesh { get; set; }
+
+        /// <summary>The shared mesh it holds (null: none).</summary>
+        public MeshKey? Key { get; set; }
         public ShapeType CachedShapeType { get; set; }
         public Vector3 CachedColor { get; set; }
     }
